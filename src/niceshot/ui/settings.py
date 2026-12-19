@@ -8,6 +8,7 @@ from niceshot import COPYRIGHT, SOURCE_URL, __version__
 from niceshot.i18n import tr
 from niceshot.notices import notices
 from niceshot.platform.native import MAC
+from niceshot.platform.package import current_package
 from niceshot.ui.shortcuts import ShortcutPane
 from niceshot.ui.controls import apply_style
 
@@ -23,6 +24,7 @@ QTabBar::tab:selected { color: $accent; border-bottom-color: #2063df; font-weigh
 QTabBar::tab:hover { background: $hover; }
 QLabel#heading { font-size: 16px; font-weight: 600; }
 QLabel#name { font-size: 28px; font-weight: 700; }
+QLabel#version { font-size: 17px; font-weight: 600; color: $accent; }
 QLabel#ok { color: $success; }
 QLabel#warning { color: $warning; }
 QLabel#note { color: $muted; }
@@ -189,11 +191,19 @@ class SettingsDialog(QDialog):
         logo = QLabel()
         logo.setPixmap(self.windowIcon().pixmap(88, 88))
         system = 'macOS' if MAC else 'Windows'
-        detail = f'{__version__}   ·   {system}  {platform.machine()}   ·   Qt {qVersion()}'
+        package = current_package()
+        version = package[0].rsplit('.', 1)[0] if package else __version__
+        detail = f'{system}  {platform.machine()}   ·   Qt {qVersion()}'
+        layout.addWidget(logo, alignment=Qt.AlignHCenter)
+        layout.addWidget(QLabel('NiceShot', objectName='name'), alignment=Qt.AlignHCenter)
+        layout.addWidget(QLabel(f'Version {version}', objectName='version'), alignment=Qt.AlignHCenter)
+        if package:
+            number, store = package
+            channel = tr('Microsoft Store 版') if store else 'MSIX'
+            layout.addWidget(QLabel(f'{channel} ({number})', objectName='package'), alignment=Qt.AlignHCenter)
         source = QLabel(self.project_link())
         source.setOpenExternalLinks(True)
-        for item in (logo, QLabel('NiceShot', objectName='name'),
-                     QLabel(tr('スクリーンショットの撮影・編集・共有')),
+        for item in (QLabel(tr('スクリーンショットの撮影・編集・共有')),
                      QLabel(detail, objectName='note'),
                      QLabel(f'{COPYRIGHT}   ·   GPL-3.0-only', objectName='note'), source):
             layout.addWidget(item, alignment=Qt.AlignHCenter)

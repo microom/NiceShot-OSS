@@ -204,6 +204,7 @@ MESSAGES = {
     '使用しているソフトウェア': 'Software used by NiceShot',
     '公開準備中': 'Publication pending',
     'ソースコード': 'Source code',
+    'Microsoft Store 版': 'Microsoft Store',
     'ライセンス原文': 'License text',
     '<a href="{url}">ソースコードの入手先 ↗</a>': '<a href="{url}">Get source code ↗</a>',
     'スクリーンショットの撮影・編集・共有': 'Capture, edit and share screenshots',

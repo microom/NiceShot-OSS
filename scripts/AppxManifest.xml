@@ -6,7 +6,7 @@
   IgnorableNamespaces="uap uap3 rescap">
   <Identity Name="NiceShot.Local"
             Publisher="CN=NiceShot.Local"
-            Version="0.3.0.0" ProcessorArchitecture="x64" />
+            Version="0.3.1.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>NiceShot</DisplayName>
     <PublisherDisplayName>imoan soft</PublisherDisplayName>

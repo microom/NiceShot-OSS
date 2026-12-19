@@ -25,6 +25,19 @@ class SettingsTests(unittest.TestCase):
         self.dialog = SettingsDialog(None, self.settings, self.keys, 10, True, 4, False)
         self.addCleanup(self.dialog.close)
 
+    def test_about_versions(self):
+        for package, expected, detail in [
+            (None, __version__, None),
+            (('0.3.0.7', True), '0.3.0', 'Microsoft Store 版 (0.3.0.7)'),
+            (('2.10.3.0', False), '2.10.3', 'MSIX (2.10.3.0)'),
+        ]:
+            with self.subTest(package=package), patch('niceshot.ui.settings.current_package', return_value=package):
+                page = self.dialog.about_page()
+                self.assertEqual(page.findChild(QLabel, 'version').text(), f'Version {expected}')
+                label = page.findChild(QLabel, 'package')
+                self.assertEqual(label.text() if label else None, detail)
+                page.deleteLater()
+
     def test_tabs(self):
         d = self.dialog
         self.assertEqual([d.tabs.tabText(i) for i in range(d.tabs.count())],

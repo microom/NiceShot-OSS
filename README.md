@@ -4,6 +4,10 @@
 
 NiceShot は Windows と macOS で使えるスクリーンショットツールです。撮った画像はそのままチャットや資料に貼り付けられます。手順を説明したいときは、履歴を開いて矢印や番号を加え、もう一度コピーできます。
 
+**Store 0.3.0.0 をお使いの方へ**　[対応ソースと依存ライブラリ](https://github.com/microom/NiceShot-OSS/releases/tag/v0.3.0)を入手できます。アプリ内で `1.0.0-dev` と表示される版です。About の表示は [v0.3.1](https://github.com/microom/NiceShot-OSS/releases/tag/v0.3.1) で修正しました。
+
+For Microsoft Store package 0.3.0.0 (shown as `1.0.0-dev`), download the [matching source and dependencies](https://github.com/microom/NiceShot-OSS/releases/tag/v0.3.0). See [all releases](https://github.com/microom/NiceShot-OSS/releases) for other versions.
+
 [最初の1枚](#最初の1枚) · [ショートカット](#ショートカット) · [連続撮影](#連続撮影) · [ソースからビルドする](#ソースからビルドする) · [ライセンス](#ライセンス)
 
 ## 最初の1枚
