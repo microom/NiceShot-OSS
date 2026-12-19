@@ -1,0 +1,233 @@
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from PySide6.QtCore import QPoint, QSettings, Qt
+from PySide6.QtGui import QPixmap, QScreen
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox
+
+from niceshot import COPYRIGHT, SOURCE_URL, __version__
+from niceshot.main import NiceShot
+from niceshot.platform.native import MAC
+from niceshot.ui.settings import SettingsDialog
+
+app = QApplication.instance() or QApplication([])
+
+
+class SettingsTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.settings = QSettings(tmp.name + '/settings.ini', QSettings.IniFormat)
+        self.keys = Mock()
+        self.keys.update_extras.side_effect = lambda states: ['オフ'] * len(states)
+        self.dialog = SettingsDialog(None, self.settings, self.keys, 10, True, 4, False)
+        self.addCleanup(self.dialog.close)
+
+    def test_tabs(self):
+        d = self.dialog
+        self.assertEqual([d.tabs.tabText(i) for i in range(d.tabs.count())],
+                         ['一般', 'ショートカット', 'ライセンス', 'About'])
+        links = [label.text() for label in d.tabs.widget(3).findChildren(QLabel)
+                 if label.openExternalLinks()]
+        self.assertEqual(len(links), 1)
+        self.assertIn(f'href="{SOURCE_URL}"', links[0])
+        self.assertEqual(SOURCE_URL.split('/')[4], 'NiceShot-OSS')
+        self.keys.update_extras.assert_not_called()
+        d.tabs.setCurrentIndex(1)
+        self.keys.update_extras.assert_called_once()
+        d.tabs.setCurrentIndex(2)
+        self.assertEqual(d.components.count(), len(d.entries))
+        self.assertIn('NiceShot', d.components.currentText())
+        self.assertIn('GPL-3.0-only', d.components.currentText())
+        self.assertIn(__version__, d.license_info.text())
+        self.assertIn(COPYRIGHT, d.license_text.toPlainText())
+        self.assertIn('GNU GENERAL PUBLIC LICENSE', d.license_text.toPlainText())
+        d.components.setCurrentIndex(1)
+        self.assertIn('GNU LESSER GENERAL PUBLIC LICENSE', d.license_text.toPlainText())
+        for index in range(d.components.count()):
+            d.components.setCurrentIndex(index)
+            self.assertGreater(len(d.license_text.toPlainText()), 500)
+            self.assertIn('https://', d.source.text())
+
+    def test_notice_list(self):
+        d = self.dialog
+        self.assertFalse(hasattr(d, 'notice_search'))
+        text = '\n'.join(entry[-1] for entry in d.entries)
+        for credit in ('University of Cambridge', 'HarfBuzz', 'Independent JPEG Group',
+                       'public_suffix_list.dat', 'Stefan Krah', 'pyside-setup-everywhere-src'):
+            self.assertIn(credit, text)
+
+    @unittest.skipIf(MAC, 'Windows shortcut controls')
+    def test_shortcut_actions_follow_registration(self):
+        pane = self.dialog.shortcuts
+        pane.packaged = False
+        with patch('niceshot.platform.screenclip.registration', return_value=False) as registered, \
+                patch('niceshot.platform.screenclip.is_default', return_value=False) as selected:
+            self.dialog.tabs.setCurrentWidget(pane)
+            self.assertTrue(pane.system.isHidden())
+            self.assertTrue(pane.defaults.isHidden())
+            self.assertEqual(pane.candidate.text(), '候補に追加')
+
+            self.keys.update_extras.side_effect = lambda _: ['登録できません']
+            pane.checks[0].click()
+            self.assertFalse(pane.help.isHidden())
+            self.assertFalse(pane.system.isHidden())
+            self.assertFalse(pane.retry.isHidden())
+
+            registered.return_value = True
+            self.keys.update_extras.side_effect = lambda _: ['登録済み']
+            pane.retry.click()
+            self.assertTrue(pane.help.isHidden())
+            self.assertTrue(pane.retry.isHidden())
+            self.assertEqual(pane.checks[0].text(), '登録を解除')
+            self.assertFalse(pane.defaults.isHidden())
+            self.assertEqual(pane.candidate.text(), '候補から削除')
+
+            selected.return_value = True
+            pane.refresh()
+            self.assertTrue(pane.candidate.isHidden())
+            self.assertTrue(pane.clip_help.isHidden())
+            self.assertEqual(pane.defaults.text(), '既定を変更')
+
+    def test_appearance_preview_and_persistence(self):
+        from niceshot.ui.controls import DARK, LIGHT
+        d = self.dialog
+        self.assertEqual(d.appearance.currentData(), 'system')
+        for mode, colors in [('light', LIGHT), ('dark', DARK)]:
+            d.appearance.setCurrentIndex(d.appearance.findData(mode))
+            self.assertEqual(d.palette().window().color().name(), colors['surface'])
+            self.assertFalse(self.settings.contains('appearance'))
+        d.accept()
+        self.assertEqual(self.settings.value('appearance'), 'dark')
+        other = SettingsDialog(None, self.settings, self.keys, 10, True, 4, False)
+        self.addCleanup(other.close)
+        self.assertEqual(other.appearance.currentData(), 'dark')
+        other.appearance.setCurrentIndex(0)
+        other.reject()
+        self.assertEqual(self.settings.value('appearance'), 'dark')
+
+    def test_follow_system_preserves_rendered_image(self):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtGui import QImage
+        from niceshot.ui.controls import DARK, LIGHT
+        from niceshot.ui.panel import Panel
+        from niceshot.ui.annotations import Mark
+        panel = Panel(self.settings)
+        self.addCleanup(panel.close)
+        image = QImage(200, 120, QImage.Format_ARGB32)
+        image.fill(Qt.white)
+        panel.refresh([('test', image)], 10)
+        c = panel.canvas
+        c.commit(image, (Mark.badge(QPoint(90, 60), 3, 80, c.color),))
+        before = panel.output_image().copy()
+        with patch('niceshot.ui.controls.QGuiApplication') as gui:
+            for scheme, colors in [(Qt.ColorScheme.Dark, DARK), (Qt.ColorScheme.Light, LIGHT)]:
+                gui.styleHints.return_value.colorScheme.return_value = scheme
+                panel.apply_appearance()
+                self.assertEqual(c.background.name(), colors['canvas'])
+                self.assertEqual(panel.output_image(), before)
+                self.assertEqual(len(c.undo_stack), 1)
+
+    def test_declining_history_reduction(self):
+        d = self.dialog
+        d.limit.setValue(2)
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.No):
+            d.accept()
+            self.assertFalse(d.result())
+        d.limit.setValue(4)
+        d.accept()
+        self.assertTrue(d.result())
+
+    def capture_service(self):
+        with patch('niceshot.main.Hotkeys', **{'return_value.failed': []}), \
+                patch('niceshot.main.QSettings', return_value=self.settings):
+            service = NiceShot(app)
+        self.addCleanup(service.tray.hide)
+        self.addCleanup(service.panel.close)
+        service.notifications = False
+        return service
+
+    def test_capture_while_editing_settings(self):
+        service = self.capture_service()
+        service.show_panel()
+        dialog = self.dialog
+        dialog.setParent(service.panel, dialog.windowFlags())
+        dialog.setModal(True)
+        dialog.show()
+        dialog.limit.setValue(14)
+        dialog.tabs.setCurrentIndex(1)
+        frame = QPixmap(app.primaryScreen().size())
+        frame.fill(Qt.blue)
+        with patch('niceshot.main.check_permission'), patch.object(QScreen, 'grabWindow', return_value=frame), \
+                patch('niceshot.main.QApplication.clipboard') as clipboard:
+            service.requested.emit(0)
+            QTest.qWait(60)
+            overlay = service.overlay
+            self.assertIs(overlay.parentWidget(), dialog)
+            self.assertTrue(overlay.isWindow())
+            self.assertTrue(service.panel.isVisible())
+            QTest.keyClick(overlay, Qt.Key_Escape)
+            QTest.qWait(40)
+            self.assertIsNone(service.overlay)
+            clipboard.return_value.setImage.assert_not_called()
+            service.dispatch(0)
+            QTest.qWait(40)
+            QTest.mousePress(service.overlay, Qt.LeftButton, pos=QPoint(24, 24))
+            QTest.mouseRelease(service.overlay, Qt.LeftButton, pos=QPoint(180, 140))
+            QTest.qWait(40)
+            self.assertEqual(len(service.history), 1)
+            service.dispatch(1)
+            QTest.qWait(40)
+            self.assertEqual(clipboard.return_value.setImage.call_count, 2)
+            self.assertIs(app.activeModalWidget(), dialog)
+            self.assertEqual(dialog.tabs.currentIndex(), 1)
+            self.assertEqual(dialog.limit.value(), 14)
+            self.assertEqual(service.limit, 10)
+            self.assertFalse(self.settings.contains('limit'))
+
+            other = QDialog(dialog)
+            other.setModal(True)
+            other.show()
+            service.dispatch(0)
+            self.assertFalse(service.pending)
+            other.close()
+
+    @unittest.skipIf(MAC, 'Windows window picker')
+    def test_pick_settings_from_tray(self):
+        service = self.capture_service()
+        self.dialog.setModal(True)
+        self.dialog.show()
+        handle = int(self.dialog.winId())
+        with patch('niceshot.main.check_permission'), \
+                patch('niceshot.capture.picker.windows_in_order', return_value=[
+                    (handle, app.primaryScreen().geometry())]) as windows:
+            service.dispatch(2)
+            QTest.qWait(300)
+            windows.assert_called_once_with(handle)
+            layer = service.picker.layers[0]
+            self.assertIs(layer.parentWidget(), self.dialog)
+            QTest.keyClick(layer, Qt.Key_Escape)
+            self.assertIsNone(service.picker)
+            self.assertTrue(self.dialog.isVisible())
+            self.assertFalse(service.panel.isVisible())
+
+    def test_gear_and_general_preferences(self):
+        def edit(dialog):
+            dialog.limit.setValue(14)
+            dialog.notify.setChecked(False)
+            dialog.accept()
+            return dialog.result()
+
+        with patch('niceshot.main.Hotkeys', **{'return_value.failed': []}), \
+                patch('niceshot.main.QSettings', return_value=self.settings), \
+                patch.object(SettingsDialog, 'exec', edit):
+            service = NiceShot(app)
+            self.addCleanup(service.tray.hide)
+            self.addCleanup(service.panel.close)
+            service.panel.settings_button.click()
+            self.assertEqual(service.limit, 14)
+            self.assertFalse(service.notifications)
+            self.assertEqual(self.settings.value('limit', type=int), 14)
+            self.assertFalse(self.settings.value('notifications', type=bool))

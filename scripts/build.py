@@ -1,0 +1,76 @@
+import argparse
+import os
+import plistlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from PyInstaller.__main__ import run
+
+
+def development_identity():
+    override = os.environ.get('NICESHOT_SIGN_IDENTITY')
+    if override:
+        return override
+    output = subprocess.check_output(
+        ['/usr/bin/security', 'find-identity', '-v', '-p', 'codesigning'], text=True)
+    identities = set(re.findall(r'([A-Fa-f0-9]{40}) "Apple Development:', output))
+    if len(identities) == 1:
+        return identities.pop()
+    if identities:
+        raise SystemExit('証明書が複数あります。NICESHOT_SIGN_IDENTITY に使用する証明書のSHA-1を指定してください。')
+    raise SystemExit('Apple Development 証明書がありません。仮署名でビルドする場合は NICESHOT_SIGN_IDENTITY=- を指定してください。')
+
+
+def build(portable=False):
+    root = Path(__file__).resolve().parents[1]
+    src = root / 'src'
+    dist = root / 'dist'
+    work = root / 'build'
+    if portable:
+        if sys.platform != 'win32':
+            raise SystemExit('--portable はWindows版専用です。')
+        work = work / 'portable'
+        dist = dist / 'portable'
+    work.mkdir(parents=True, exist_ok=True)
+    notices = work / 'notices.json'
+    subprocess.run([sys.executable, '-m', 'niceshot.notices', str(notices)], cwd=src, check=True)
+    args = ['--workpath', str(work / 'pyinstaller'), '--distpath', str(dist), '--noconfirm']
+    if sys.platform == 'win32':
+        run([*args, str(root / 'scripts/windows.spec'), '--', *(['--portable'] if portable else [])])
+    else:
+        icons = root / 'assets' / 'icons'
+        app_icon = icons / ('NiceShot.icns' if sys.platform == 'darwin' else 'NiceShot.ico')
+        args.extend(['--paths', str(src), '--specpath', str(work), '--windowed', '--onedir',
+                     '--name=NiceShot', '--icon', str(app_icon),
+                     '--add-data', f"{icons / '*.svg'}{os.pathsep}assets/icons",
+                     '--add-data', f'{notices}{os.pathsep}assets',
+                     '--osx-bundle-identifier=local.niceshot.app'])
+        if sys.platform == 'darwin':
+            identity = development_identity()
+            if identity != '-':
+                args.extend(['--codesign-identity', identity])
+        run([*args, str(src / 'niceshot' / '__main__.py')])
+    if sys.platform == 'win32':
+        import json
+        from inventory import inventory
+        report = inventory(dist / ('NiceShot.exe' if portable else 'NiceShot'))
+        (work / 'inventory.json').write_bytes((json.dumps(report, indent=2, ensure_ascii=False) + '\n').encode())
+    if sys.platform == 'darwin':
+        bundle = dist / 'NiceShot.app'
+        info = bundle / 'Contents/Info.plist'
+        data = plistlib.loads(info.read_bytes())
+        data['LSUIElement'] = True
+        info.write_bytes(plistlib.dumps(data))
+        # Editing Info.plist invalidates the outer signature. Keep the same identity.
+        options = ['--options=runtime'] if identity != '-' else []
+        subprocess.run(['codesign', '--force', '--sign', identity, '--timestamp=none',
+                        *options, str(bundle)], check=True)
+        subprocess.run(['codesign', '--verify', '--deep', '--strict', str(bundle)], check=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--portable', action='store_true', help='Build a standalone Windows executable')
+    build(parser.parse_args().portable)

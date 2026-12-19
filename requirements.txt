@@ -1,0 +1,6 @@
+PySide6-Essentials==6.8.3
+Pillow==11.3.0
+pyobjc-core==11.1; sys_platform == "darwin"
+pyobjc-framework-Quartz==10.3.2; sys_platform == "darwin"
+pyobjc-framework-Cocoa==10.3.2; sys_platform == "darwin"
+pyinstaller==6.16.0
