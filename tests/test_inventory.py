@@ -4,10 +4,17 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
-from scripts.inventory import check_msix, inventory, is_vclib
+from scripts.inventory import VCLIBS, check_msix, inventory, is_vclib, verify_vc1444
 
 
 class InventoryTests(unittest.TestCase):
+    def test_vc1444_rejects_wrong_layout_and_content(self):
+        for names in ([], list(VCLIBS)[:-1], [*VCLIBS, 'PySide6/VCRUNTIME140.dll']):
+            with self.assertRaisesRegex(ValueError, 'exactly five'):
+                verify_vc1444(names, lambda _: b'')
+        with self.assertRaisesRegex(ValueError, 'Unexpected VC'):
+            verify_vc1444(VCLIBS, lambda _: b'unexpected')
+
     def test_msix_excludes_only_framework_dlls(self):
         manifest = (Path(__file__).resolve().parents[1] / 'scripts/AppxManifest.xml').read_bytes()
         credits = ('GNU LESSER GENERAL PUBLIC LICENSE University of Cambridge '

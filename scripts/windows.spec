@@ -4,7 +4,8 @@ from pathlib import Path
 
 root = Path(SPECPATH).parent
 portable = '--portable' in sys.argv
-work = root / 'build' / ('portable' if portable else '')
+crt = Path(sys.argv[sys.argv.index('--vc1444-dir') + 1]) if '--vc1444-dir' in sys.argv else None
+work = root / 'build' / ('portable-vc1444' if crt else 'portable' if portable else '')
 icons = root / 'assets/icons'
 a = Analysis([str(root / 'src/niceshot/__main__.py')],
              pathex=[str(root / 'src')],
@@ -23,6 +24,10 @@ def keep_binary(entry):
 
 
 a.binaries = [entry for entry in a.binaries if keep_binary(entry)]
+if crt:
+    from inventory import VCLIBS, is_vclib
+    a.binaries = [entry for entry in a.binaries if not is_vclib(entry[0])]
+    a.binaries.extend((name, str(crt / name), 'BINARY') for name in VCLIBS)
 pyz = PYZ(a.pure)
 payload = [a.binaries, a.datas] if portable else []
 exe = EXE(pyz, a.scripts, *payload, [], name='NiceShot', console=False,

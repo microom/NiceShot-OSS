@@ -23,7 +23,9 @@ def development_identity():
     raise SystemExit('Apple Development 証明書がありません。仮署名でビルドする場合は NICESHOT_SIGN_IDENTITY=- を指定してください。')
 
 
-def build(portable=False):
+def build(portable=False, vc1444_dir=None):
+    if vc1444_dir and not portable:
+        raise SystemExit('Use --vc1444-dir with --portable or scripts/build_msix.py')
     root = Path(__file__).resolve().parents[1]
     src = root / 'src'
     dist = root / 'dist'
@@ -31,14 +33,21 @@ def build(portable=False):
     if portable:
         if sys.platform != 'win32':
             raise SystemExit('--portable はWindows版専用です。')
-        work = work / 'portable'
-        dist = dist / 'portable'
+        variant = 'portable-vc1444' if vc1444_dir else 'portable'
+        work = work / variant
+        dist = dist / variant
     work.mkdir(parents=True, exist_ok=True)
     notices = work / 'notices.json'
     subprocess.run([sys.executable, '-m', 'niceshot.notices', str(notices)], cwd=src, check=True)
     args = ['--workpath', str(work / 'pyinstaller'), '--distpath', str(dist), '--noconfirm']
     if sys.platform == 'win32':
-        run([*args, str(root / 'scripts/windows.spec'), '--', *(['--portable'] if portable else [])])
+        options = ['--portable'] if portable else []
+        if vc1444_dir:
+            from inventory import VCLIBS, add_vc_notice, verify_vc1444
+            verify_vc1444(VCLIBS, lambda n: (vc1444_dir / n).read_bytes())
+            add_vc_notice(notices)
+            options.extend(['--vc1444-dir', str(vc1444_dir.resolve())])
+        run([*args, str(root / 'scripts/windows.spec'), '--', *options])
     else:
         icons = root / 'assets' / 'icons'
         app_icon = icons / ('NiceShot.icns' if sys.platform == 'darwin' else 'NiceShot.ico')
@@ -56,6 +65,10 @@ def build(portable=False):
         import json
         from inventory import inventory
         report = inventory(dist / ('NiceShot.exe' if portable else 'NiceShot'))
+        if vc1444_dir:
+            from PyInstaller.archive.readers import CArchiveReader
+            archive = CArchiveReader(str(dist / 'NiceShot.exe'))
+            verify_vc1444(archive.toc, archive.extract)
         (work / 'inventory.json').write_bytes((json.dumps(report, indent=2, ensure_ascii=False) + '\n').encode())
     if sys.platform == 'darwin':
         bundle = dist / 'NiceShot.app'
@@ -73,4 +86,6 @@ def build(portable=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--portable', action='store_true', help='Build a standalone Windows executable')
-    build(parser.parse_args().portable)
+    parser.add_argument('--vc1444-dir', type=Path, help='Use verified x64 VC143 release DLLs for Portable')
+    args = parser.parse_args()
+    build(args.portable, args.vc1444_dir)

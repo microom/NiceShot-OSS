@@ -32,6 +32,20 @@ Get-AppxPackage Microsoft.VCLibs.140.00.UWPDesktop | Select-Object Architecture,
 
 Desktop and portable builds include the VC runtime. Only MSIX uses the Desktop VCLibs framework. For local deployment, check the x64 framework version above, install it if missing, and use your own signing identity or development registration. The unsigned local package cannot update the Store app.
 
+### 0.3.1 の VC 14.44 同梱テスト / App-local VC 14.44 trial
+
+通常のビルドにはこの手順は不要です。検証用 MSIX と単体 EXE には、VS 2022 17.14 のリリース用 x64 Microsoft.VC143.CRT 14.44.35211.0 を使用しました。権利を持つ方は、下記のパスを手元の該当ディレクトリに変更してください。通常版のビルド後に実行します。
+
+These optional commands use the x64 release build of Microsoft.VC143.CRT 14.44.35211.0 from VS 2022 17.14. Build the desktop version first. Supply the directory containing the five unmodified DLLs from your licensed installation. The script checks their hashes. The default MSIX continues to depend on Desktop VCLibs.
+
+```powershell
+$crt = 'C:\path\to\x64\Microsoft.VC143.CRT'
+.\.venv\Scripts\python.exe scripts/build_msix.py --vc1444-dir $crt --smoke-test
+.\.venv\Scripts\python.exe scripts/build.py --portable --vc1444-dir $crt
+```
+
+検証版は `dist/NiceShot-x64-vc1444.msix` と `dist/portable-vc1444/NiceShot.exe` に出力されます。Microsoft の DLL は本リポジトリに含みません。再頒布には [Microsoft の条件](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution#visual-c-runtime-files) が適用されます。
+
 ## macOS
 
 Python 3.12 とアドホック署名を使う例です。
