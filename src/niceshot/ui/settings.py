@@ -1,6 +1,7 @@
 import platform
 
-from PySide6.QtCore import QEvent, Qt, QTimer, qVersion
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl, qVersion
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QMessageBox,
                                QPlainTextEdit, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
@@ -113,6 +114,14 @@ class SettingsDialog(QDialog):
         self.language.setCurrentIndex(max(0, self.language.findData(saved)))
         language_row.addWidget(self.language, 1)
         layout.addLayout(language_row)
+        if not MAC and self.shortcuts.packaged:
+            startup = QHBoxLayout()
+            startup.addWidget(QLabel(tr('サインイン時に通知領域で起動')))
+            startup.addStretch()
+            self.startup = QPushButton(tr('スタートアップ設定を開く'))
+            self.startup.clicked.connect(self.open_startup)
+            startup.addWidget(self.startup)
+            layout.addLayout(startup)
         layout.addSpacing(12)
         layout.addWidget(QLabel(tr('撮影後の動作'), objectName='heading'))
         self.notify = QCheckBox(tr('撮影後に通知を表示'))
@@ -155,6 +164,10 @@ class SettingsDialog(QDialog):
         layout.addStretch()
         layout.addWidget(QLabel(tr('一般設定は「完了」を押すと反映されます。'), objectName='note'))
         return widget
+
+    def open_startup(self):
+        if not QDesktopServices.openUrl(QUrl('ms-settings:startupapps')):
+            QMessageBox.information(self, 'NiceShot', tr('Windows の「設定 → アプリ → スタートアップ」で NiceShot を切り替えてください。'))
 
     def license_page(self):
         widget, layout = page()

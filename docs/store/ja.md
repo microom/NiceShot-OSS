@@ -2,7 +2,7 @@
 
 **Microsoft Store・Portable** · 日本語 / [English](en.md)
 
-NiceShot 本体は、[GNU General Public License バージョン3](https://github.com/microom/NiceShot-OSS/blob/v1.0.0/LICENSE)（GPL-3.0-only）で提供しています。Microsoft Store で入手した場合も、同じライセンスが適用されます。
+NiceShot 本体は、[GNU General Public License バージョン3](https://github.com/microom/NiceShot-OSS/blob/v1.0.1/LICENSE)（GPL-3.0-only）で提供しています。Microsoft Store で入手した場合も、同じライセンスが適用されます。
 
 ## 保存した画像は自由に使えますか？
 
@@ -13,6 +13,16 @@ NiceShot を使って撮影・編集したことだけを理由に、画像に G
 個人利用にも商用利用にも使えます。GPLv3 の条件に従って、NiceShot 本体を複製、改変、再配布できます。改変版を配布する場合は、改変内容と日付を明示し、GPLv3 の下で配布してください。実行形式を配布するときは、対応するソースコードも GPLv3 の定める方法で提供してください。
 
 ## バージョンごとのソースを入手する
+
+### Store 1.0.1.0
+
+撮影時の操作音「決定ボタンを押す35」には[効果音ラボの利用規約](https://soundeffect-lab.info/agreement/)が適用されます。音源は GPLv3 の対象外で、公開ソースには含まれません。音源を用意せずにビルドすると OS の通知音が使われます。
+
+「設定 → About」でバージョンを確認できます。以下のファイルは追加料金なしで入手できます。
+
+- [NiceShot 本体とビルド手順（ZIP）](https://github.com/microom/NiceShot-OSS/releases/download/v1.0.1/NiceShot-1.0.1-source.zip)
+- [Qt・PySide6・Shiboken6 などの対応ソース（ZIP）](https://github.com/microom/NiceShot-OSS/releases/download/v1.0.1/NiceShot-Qt-6.8.3-sources.zip)
+- [ビルドとライブラリの差し替え手順](https://github.com/microom/NiceShot-OSS/blob/v1.0.1/BUILD.md) · [第三者ソフトウェアの一覧](https://github.com/microom/NiceShot-OSS/blob/v1.0.1/THIRD_PARTY.md)
 
 ### Store 1.0.0.0
 
@@ -45,12 +55,12 @@ NiceShot を使って撮影・編集したことだけを理由に、画像に G
 
 ## 第三者のソフトウェア
 
-- **Qt、PySide6、Shiboken6** は [LGPLv3](https://github.com/microom/NiceShot-OSS/blob/v1.0.0/assets/licenses/LGPL-3.0-only.txt) で利用しています。これらのライブラリを改変・交換し、変更をデバッグするためにアプリをリバースエンジニアリングできます。
-- **Python、Pillow など**には、それぞれのライセンスが適用されます。[第三者ソフトウェアの一覧と入手先](https://github.com/microom/NiceShot-OSS/blob/v1.0.0/THIRD_PARTY.md) およびアプリの「設定 → ライセンス」をご覧ください。
+- **Qt、PySide6、Shiboken6** は [LGPLv3](https://github.com/microom/NiceShot-OSS/blob/v1.0.1/assets/licenses/LGPL-3.0-only.txt) で利用しています。これらのライブラリを改変・交換し、変更をデバッグするためにアプリをリバースエンジニアリングできます。
+- **Python、Pillow など**には、それぞれのライセンスが適用されます。[第三者ソフトウェアの一覧と入手先](https://github.com/microom/NiceShot-OSS/blob/v1.0.1/THIRD_PARTY.md) およびアプリの「設定 → ライセンス」をご覧ください。
 
 ## Microsoft Visual C++ ランタイム
 
-**Store 1.0.0.0 と 0.3.0.0** では Microsoft Store が Desktop VCLibs を別パッケージとして提供します。
+**Store 1.0.1.0、1.0.0.0 と 0.3.0.0** では Microsoft Store が Desktop VCLibs を別パッケージとして提供します。
 
 **VC 14.44 同梱テスト版**では、NiceShot の実行に使用する Microsoft 製の次のファイル（x64、14.44.35211.0）を同梱しています。
 

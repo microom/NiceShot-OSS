@@ -32,7 +32,9 @@ def run():
     if sys.platform == 'win32' and sys.argv[1:] != ['--smoke-test']:
         from niceshot.platform.screenclip import ClipEvent, is_clip_request
         args = sys.argv[1:]
-        if args:
+        if args == ['--startup']:
+            args = []
+        elif args:
             if args[0] == '--screenclip':
                 args = args[1:]
             if not is_clip_request(args):

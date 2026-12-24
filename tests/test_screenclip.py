@@ -67,6 +67,43 @@ class ScreenClipTests(unittest.TestCase):
             self.assertTrue(all('UserChoice' not in key and 'ms-screenclip' not in key for key in keys))
             self.assertIn('ms-screenclip', [call.args[1] for call in reg.SetValueEx.call_args_list])
             with patch.object(screenclip, 'registration', return_value=True), \
-                    patch.object(screenclip, 'is_default', return_value=True):
+                    patch.object(screenclip, 'default_id', return_value=screenclip.PROGID):
                 screenclip.set_registration(False)
             reg.DeleteValue.assert_not_called()
+            with patch.object(screenclip, 'registration', return_value=True), \
+                    patch.object(screenclip, 'default_id', return_value=''):
+                with self.assertRaises(OSError):
+                    screenclip.set_registration(False)
+                reg.DeleteValue.assert_not_called()
+            with patch.object(screenclip, 'registration', return_value=True), \
+                    patch.object(screenclip, 'default_id', return_value='AppXOther'):
+                screenclip.set_registration(False)
+                reg.DeleteValue.assert_any_call(reg.OpenKey.return_value.__enter__.return_value, screenclip.NAME)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Requires Windows settings')
+    def test_latest_choice_precedes_legacy_choice(self):
+        import winreg
+        with patch.object(screenclip.c.windll.shlwapi, 'AssocQueryStringW', return_value=1), \
+                patch.object(winreg, 'OpenKey') as opened, \
+                patch.object(winreg, 'QueryValueEx', return_value=(screenclip.PROGID, 1)):
+            self.assertTrue(screenclip.is_default())
+            self.assertTrue(opened.call_args.args[1].endswith(r'\UserChoiceLatest\ProgId'))
+
+    def test_settings_target(self):
+        self.assertIn('registeredAppUser=NiceShot.ScreenClip', screenclip.defaults_url(False))
+        with patch.object(screenclip, 'app_id', return_value=''):
+            self.assertEqual(screenclip.defaults_url(True), 'ms-settings:defaultapps')
+
+    def test_startup_does_not_capture(self):
+        with patch.object(sys, 'platform', 'win32'), patch.object(sys, 'argv', ['NiceShot', '--startup']), \
+                patch.object(screenclip, 'ClipEvent') as factory, patch('niceshot.main.main') as main:
+            event = factory.return_value
+            event.existing = False
+            run()
+            main.assert_called_once_with(event, capture_requested=False)
+            self.assertIn('--startup', sys.argv)
+            event.existing = True
+            run()
+            event.trigger.assert_not_called()
+            event.close.assert_called_once()
+            main.assert_called_once()

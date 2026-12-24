@@ -102,13 +102,30 @@ class SettingsTests(unittest.TestCase):
             self.assertTrue(pane.retry.isHidden())
             self.assertEqual(pane.checks[0].text(), '登録を解除')
             self.assertFalse(pane.defaults.isHidden())
-            self.assertEqual(pane.candidate.text(), '候補から削除')
+            self.assertEqual(pane.candidate.text(), '登録を解除')
 
             selected.return_value = True
             pane.refresh()
             self.assertTrue(pane.candidate.isHidden())
-            self.assertTrue(pane.clip_help.isHidden())
+            self.assertIn('Snipping Tool', pane.clip_help.text())
             self.assertEqual(pane.defaults.text(), '既定を変更')
+
+    @unittest.skipIf(MAC, 'Windows settings')
+    def test_store_settings_links(self):
+        pane = self.dialog.shortcuts
+        pane.packaged = True
+        with patch('niceshot.platform.screenclip.app_id', return_value='Family!App'), \
+                patch('niceshot.platform.screenclip.registration', return_value=True), \
+                patch('niceshot.platform.screenclip.package_is_default', return_value=True), \
+                patch('niceshot.ui.shortcuts.QDesktopServices.openUrl') as launch:
+            pane.refresh_clip()
+            self.assertTrue(pane.candidate.isHidden())
+            self.assertIn('重複', pane.clip_help.text())
+            pane.defaults.click()
+            self.assertEqual(bytes(launch.call_args.args[0].toEncoded()),
+                             b'ms-settings:defaultapps?registeredAUMID=Family%21App')
+            self.dialog.open_startup()
+            self.assertEqual(launch.call_args.args[0].toString(), 'ms-settings:startupapps')
 
     def test_appearance_preview_and_persistence(self):
         from niceshot.ui.controls import DARK, LIGHT

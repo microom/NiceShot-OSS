@@ -680,6 +680,6 @@ def main(clip_event=None, *, capture_requested=False):
         clip_event.listen(app, lambda: service.requested.emit(0))
     if MAC:
         QTimer.singleShot(0, service.install_reopen)
-    if not capture_requested and '--smoke-test' not in sys.argv:
+    if not capture_requested and not {'--startup', '--smoke-test'}.intersection(sys.argv):
         service.show_on_first_launch()
     sys.exit(app.exec())

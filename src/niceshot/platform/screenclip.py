@@ -25,6 +25,24 @@ def packaged():
     return c.windll.kernel32.GetCurrentPackageFullName(c.byref(size), None) == 122  # ERROR_INSUFFICIENT_BUFFER
 
 
+def app_id():
+    """Use the running package identity, including for test installations."""
+    value = c.create_unicode_buffer(512)
+    length = w.UINT(len(value))
+    if c.windll.kernel32.GetCurrentApplicationUserModelId(c.byref(length), value) == 0:
+        return value.value
+    return ''
+
+
+def defaults_url(is_packaged):
+    base = 'ms-settings:defaultapps'
+    if not is_packaged:
+        return base + '?registeredAppUser=' + NAME
+    from urllib.parse import quote
+    identity = app_id()
+    return base + '?registeredAUMID=' + quote(identity, safe='') if identity else base
+
+
 def registration():
     import winreg
     try:
@@ -34,13 +52,43 @@ def registration():
         return False
 
 
-def is_default():
+def default_id():
     value = c.create_unicode_buffer(512)
     length = w.DWORD(len(value))
     # ASSOCF_IS_PROTOCOL, ASSOCSTR_PROGID
     result = c.windll.shlwapi.AssocQueryStringW(
         0x1000, 20, 'ms-screenclip', None, value, c.byref(length))
-    return result == 0 and value.value.casefold() == PROGID.casefold()
+    if result == 0 and value.value and value.value.casefold() != 'ms-screenclip':
+        return value.value
+    # Windows can return the scheme itself. Read the explicit choice only.
+    import winreg
+    path = r'Software\Microsoft\Windows\Shell\Associations\UrlAssociations\ms-screenclip'
+    for suffix in (r'\UserChoiceLatest\ProgId', r'\UserChoice'):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path + suffix) as key:
+                return winreg.QueryValueEx(key, 'ProgId')[0]
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return ''
+    return 'ms-screenclip' if result == 0 else ''
+
+
+def is_default():
+    return default_id().casefold() == PROGID.casefold()
+
+
+def package_is_default():
+    import winreg
+    handler = default_id()
+    if not handler.startswith('AppX'):
+        return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, handler + r'\Application') as key:
+            owner = winreg.QueryValueEx(key, 'AppUserModelID')[0]
+        return bool(owner) and owner.casefold() == app_id().casefold()
+    except OSError:
+        return False
 
 
 def set_registration(enable):
@@ -53,7 +101,7 @@ def set_registration(enable):
         (CLASSES, 'URL Protocol', ''),
         (CLASSES + r'\DefaultIcon', '', f'"{exe}",0'),
         (CLASSES + r'\shell\open\command', '', f'"{exe}" --screenclip "%1"'),
-        (CAPS, 'ApplicationName', 'NiceShot'),
+        (CAPS, 'ApplicationName', 'NiceShot (Portable)'),
         (CAPS, 'ApplicationDescription', tr('NiceShot で範囲を選択して撮影')),
         (CAPS, 'ApplicationIcon', f'"{exe}",0'),
         (CAPS + r'\URLAssociations', 'ms-screenclip', PROGID),
@@ -63,7 +111,12 @@ def set_registration(enable):
         for path, name, value in entries:
             with winreg.CreateKey(user, path) as key:
                 winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
-    elif registration() and not is_default():
+    elif registration():
+        current = default_id()
+        if not current:
+            raise OSError(tr('既定のアプリを確認できません。'))
+        if current.casefold() == PROGID.casefold():
+            return
         for path, name, _ in reversed(entries):
             try:
                 with winreg.OpenKey(user, path, 0, winreg.KEY_SET_VALUE) as key:

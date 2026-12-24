@@ -136,17 +136,20 @@ class ShortcutPane(QWidget):
     def refresh_clip(self):
         from niceshot.platform import screenclip
         ready = self.packaged or screenclip.registration()
-        selected = not self.packaged and screenclip.is_default()
+        selected = screenclip.package_is_default() if self.packaged else screenclip.is_default()
         frozen = bool(getattr(sys, 'frozen', False))
+        self.remove_candidate = ready
         self.candidate.setVisible(not self.packaged and not selected)
-        self.candidate.setText(tr('候補から削除') if ready else tr('候補に追加'))
+        self.candidate.setText(tr('登録を解除') if ready else tr('候補に追加'))
         self.candidate.setMinimumWidth(100 if ready else 118)
         self.candidate.setEnabled(frozen)
         self.defaults.setVisible(ready or selected)
         self.defaults.setText(tr('既定を変更') if selected else tr('既定のアプリを開く'))
         if selected:
             self.status(self.clip_status, tr('NiceShot が既定'), 'ok')
-            message = ''
+            message = tr('MS-SCREENCLIP の既定を変更します。元に戻すには Snipping Tool を選びます。')
+            if not self.packaged:
+                message += '\n' + tr('変更後、この画面で候補の登録を解除できます。')
         elif ready:
             self.status(self.clip_status, tr('Windows で設定') if self.packaged else tr('候補に追加済み'), 'note')
             message = tr('「既定のアプリ」で MS-SCREENCLIP の割り当てを変更できます。')
@@ -154,6 +157,8 @@ class ShortcutPane(QWidget):
             self.status(self.clip_status, tr('未登録'), 'note')
             message = (tr('追加後、Windows の既定のアプリで NiceShot を選択してください。')
                        if frozen else tr('候補の追加にはビルドした NiceShot.exe を使用してください。'))
+        if self.packaged and screenclip.registration():
+            message += '\n' + tr('候補が重複する場合は、手動で追加した版の設定で登録を解除してください。')
         self.clip_message(message)
 
     def clip_message(self, message):
@@ -163,16 +168,17 @@ class ShortcutPane(QWidget):
     def toggle_candidate(self):
         from niceshot.platform import screenclip
         try:
-            screenclip.set_registration(not screenclip.registration())
+            if self.packaged or self.remove_candidate != screenclip.registration():
+                self.refresh_clip()
+                return
+            screenclip.set_registration(not self.remove_candidate)
             self.refresh_clip()
         except OSError as error:
             self.clip_message(tr('候補を変更できませんでした。{error}', error=error))
 
     def open_defaults(self):
-        url = 'ms-settings:defaultapps'
-        if not self.packaged:
-            from niceshot.platform.screenclip import NAME
-            url += '?registeredAppUser=' + NAME
+        from niceshot.platform.screenclip import defaults_url
+        url = defaults_url(self.packaged)
         if not QDesktopServices.openUrl(QUrl(url)):
             self.clip_message(tr('Windows の「設定 → アプリ → 既定のアプリ」で MS-SCREENCLIP を検索してください。'))
 

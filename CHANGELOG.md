@@ -1,5 +1,19 @@
 # 変更履歴
 
+## 1.0.1
+
+### Windows
+
+- Store 版では「設定 → 一般 → スタートアップ設定を開く」から Windows の一覧で NiceShot をオンにすると、次回サインイン時に通知領域で起動します。初期設定はオフです。
+- 「既定のアプリを開く」から、対応する Windows 11 で NiceShot の個別設定を開けるようにしました。Win + Shift + S の割り当て状況と、Snipping Tool に戻す方法も確認できます。
+- 手動で追加する候補を NiceShot (Portable) と表示します。候補が重複した場合は、手動で追加した版の「設定 → ショートカット」で登録を解除できます。既定になっている場合は、先に Windows で別のアプリを選んでください。
+
+### Windows (English)
+
+- In the Store version, go to Settings → General → Open startup settings and enable NiceShot in Windows to start it in the system tray at sign-in. This is off by default.
+- The Default apps button now takes you directly to NiceShot on supported versions of Windows 11. Check whether Win + Shift + S is assigned to NiceShot and see how to switch back to Snipping Tool.
+- New manual registrations appear as NiceShot (Portable). To remove a duplicate, open Settings → Shortcuts in the copy you registered manually. If that copy is the default, choose another app in Windows first.
+
 ## 1.0.0
 
 - 「設定」→「一般」→「撮影後にNiceShotを表示」で、撮った画像をすぐに編集できます。履歴が有効なときに使えます。

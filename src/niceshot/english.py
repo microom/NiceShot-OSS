@@ -1,6 +1,8 @@
 """English UI strings keyed by their Japanese source text."""
 
 MESSAGES = {
+    '既定のアプリを確認できません。': 'Cannot verify the default app.',
+    '候補が重複する場合は、手動で追加した版の設定で登録を解除してください。': 'For duplicate entries, unregister the manually added copy in its settings.',
     'Shift＋ホイールで表示を拡大・縮小': 'Shift + wheel to zoom in or out',
     '{factor}×  フィット': '{factor}×  Fit',
     '画面に合わせる（{key}）・スペース＋ドラッグで移動': 'Fit to window ({key}) · Space + drag to pan',
@@ -173,7 +175,10 @@ MESSAGES = {
     '範囲指定に使えます。変更はすぐに反映されます。': 'Capture a region. Changes take effect immediately.',
     'MS-SCREENCLIP の既定を変更します。元に戻すには Snipping Tool を選びます。': 'Change the default for MS-SCREENCLIP. Select Snipping Tool to restore it.',
     'Win + Shift + S は試験機能です。録画や他のアプリとの連携に影響する場合があります。': 'Win + Shift + S is experimental and may affect recording or integration with other apps.',
-    '候補から削除': 'Remove option',
+    '変更後、この画面で候補の登録を解除できます。': 'After switching, return here to unregister the app.',
+    'サインイン時に通知領域で起動': 'Start in the system tray at sign-in',
+    'スタートアップ設定を開く': 'Open startup settings',
+    'Windows の「設定 → アプリ → スタートアップ」で NiceShot を切り替えてください。': 'Toggle NiceShot in Windows Settings → Apps → Startup.',
     '候補に追加': 'Add option',
     '既定を変更': 'Change default',
     '既定のアプリを開く': 'Default apps',
