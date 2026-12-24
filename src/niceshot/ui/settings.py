@@ -118,6 +118,12 @@ class SettingsDialog(QDialog):
         self.notify = QCheckBox(tr('撮影後に通知を表示'))
         self.notify.setChecked(notifications)
         layout.addWidget(self.notify)
+        self.sound = QCheckBox(tr('撮影後に通知音を鳴らす'))
+        self.sound.setChecked(self.settings.value('captureSound', True, type=bool))
+        layout.addWidget(self.sound)
+        self.show_after_capture = QCheckBox(tr('撮影後にNiceShotを表示'))
+        self.show_after_capture.setChecked(self.settings.value('showAfterCapture', False, type=bool))
+        layout.addWidget(self.show_after_capture)
         layout.addWidget(QLabel(tr('撮影した画像は自動でクリップボードにコピーされます。'), objectName='note'))
         layout.addSpacing(12)
         layout.addWidget(QLabel(tr('履歴'), objectName='heading'))
@@ -132,6 +138,8 @@ class SettingsDialog(QDialog):
         self.limit.setButtonSymbols(QSpinBox.NoButtons)
         self.limit.setAlignment(Qt.AlignCenter)
         self.limit.setValue(limit)
+        self.show_after_capture.setEnabled(limit > 0)
+        self.limit.valueChanged.connect(lambda n: self.show_after_capture.setEnabled(n > 0))
         for name, title, step in [('−', tr('枚数を減らす'), self.limit.stepDown),
                                   ('＋', tr('枚数を増やす'), self.limit.stepUp)]:
             button = QPushButton(name)
@@ -220,6 +228,8 @@ class SettingsDialog(QDialog):
                 return
         self.settings.setValue('appearance', self.appearance.currentData())
         self.settings.setValue('language', self.language.currentData())
+        self.settings.setValue('captureSound', self.sound.isChecked())
+        self.settings.setValue('showAfterCapture', self.show_after_capture.isChecked())
         super().accept()
 
     def refresh_shortcuts(self):

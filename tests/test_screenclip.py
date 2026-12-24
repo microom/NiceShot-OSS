@@ -28,7 +28,7 @@ class ScreenClipTests(unittest.TestCase):
                 run()
                 self.assertEqual(sys.argv, ['NiceShot'])
             event.trigger.assert_called_once()
-            main.assert_called_once_with(event)
+            main.assert_called_once_with(event, capture_requested=True)
             event.existing = True
             with patch.object(sys, 'argv', ['NiceShot', 'ms-screenclip:']):
                 run()

@@ -6,7 +6,7 @@
   IgnorableNamespaces="uap uap3 rescap">
   <Identity Name="NiceShot.Local"
             Publisher="CN=NiceShot.Local"
-            Version="0.3.1.0" ProcessorArchitecture="x64" />
+            Version="1.0.0.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>NiceShot</DisplayName>
     <PublisherDisplayName>imoan soft</PublisherDisplayName>
@@ -19,6 +19,7 @@
   </Dependencies>
   <Resources>
     <Resource Language="ja-JP" />
+    <Resource Language="en-US" />
   </Resources>
   <Applications>
     <Application Id="NiceShot" Executable="NiceShot.exe" EntryPoint="Windows.FullTrustApplication">

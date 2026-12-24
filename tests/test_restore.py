@@ -164,6 +164,80 @@ class RestoreTests(unittest.TestCase):
         p.forward.click()
         self.assertEqual(c.image, edited)
 
+    def test_reorder_export_and_reset(self):
+        from unittest.mock import Mock
+        from PIL import Image, ImageSequence
+        s, p = self.service, self.panel
+        a = self.add()
+        b = a.copy()
+        b.fill(Qt.blue)
+        s.add_history(b)
+        c = self.add()
+        edited = c.copy()
+        edited.fill(Qt.red)
+        p.canvas.commit(edited, ())
+        p.show()
+        app.processEvents()
+        view = p.items
+        event = Mock()
+        event.source.return_value = view
+        event.position.return_value.toPoint.return_value = view.visualItemRect(view.item(2)).bottomLeft()
+        view.dragEnterEvent(event)
+        view.dragMoveEvent(event)
+        self.assertTrue(view.indicator.isVisible())
+        view.dropEvent(event)
+        self.assertTrue(view.indicator.isHidden())
+        self.assertIs(p.current, c)
+        self.assertIs(p.canvas.image, edited)
+        self.assertTrue(view.item(2).text().startswith('#01'))
+        self.assertTrue(p.reset_order.isVisible())
+        with TemporaryDirectory() as folder, patch('niceshot.main.QFileDialog') as dialog:
+            expected = [(255, 0, 0), (255, 255, 255), (0, 0, 255)]
+            root = Path(folder)
+            for mode, filename in [('batch', 'steps.png'), ('gif', 'steps.gif')]:
+                dialog.return_value.selectedFiles.return_value = [str(root / filename)]
+                p.output_all(mode)
+            pixels = []
+            for path in sorted(root.glob('steps_*.png')):
+                with Image.open(path) as image:
+                    pixels.append(image.convert('RGB').getpixel((0, 0)))
+            self.assertEqual(pixels, expected)
+            with Image.open(root / 'steps.gif') as gif:
+                self.assertEqual([f.convert('RGB').getpixel((0, 0))
+                                  for f in ImageSequence.Iterator(gif)], expected)
+        d = self.add()
+        self.assertIs(s.history[0][1], d)
+        view.setCurrentRow(3)
+        p.reset_order.click()
+        self.assertTrue(p.reset_order.isHidden())
+        self.assertIs(p.current, c)
+        self.assertEqual(view.currentRow(), 1)
+        self.assertEqual(list(map(id, s.ordered())), list(map(id, (a, b, edited, d))))
+        p.canvas.undo()
+        self.assertIs(p.canvas.image, c)
+
+    def test_reorder_delete_restore_and_reset(self):
+        s = self.service
+        a, b, c, d = self.add(), self.add(), self.add(), self.add()
+        s.move_image(3, 0)
+        s.remove_image(0)
+        s.restore_image()
+        self.assertIs(s.history[0][1], a)
+        s.move_image(3, 1)
+        s.remove_image(0)
+        s.reset_order()
+        s.restore_image()
+        self.assertEqual(list(map(id, s.ordered())), list(map(id, (a, b, c, d))))
+
+    def test_reorder_keeps_age_for_eviction(self):
+        s = self.service
+        s.limit = 3
+        a, b, c = self.add(), self.add(), self.add()
+        s.move_image(2, 0)
+        d = self.add()
+        self.assertEqual(list(map(id, s.ordered())), list(map(id, (b, c, d))))
+        self.assertTrue(self.panel.reset_order.isHidden())
+
     def test_multiple_and_clear(self):
         s = self.service
         a, b, c = self.add(), self.add(), self.add()

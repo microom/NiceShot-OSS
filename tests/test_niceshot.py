@@ -148,7 +148,11 @@ class Tests(unittest.TestCase):
             self.assertFalse(panel.actions[1].isEnabled())
             panel.close()
             first = sample('blue')
-            service.captured(first)
+            with patch.object(QApplication, 'screenAt', return_value=None) as at, \
+                    patch.object(service.notice, 'notify', wraps=service.notice.notify) as notify:
+                service.captured(first)
+                at.assert_not_called()
+                notify.assert_called_once_with(app.primaryScreen(), True)
             self.assertTrue(service.notice.isVisible())
             service.notice.click()
             self.assertTrue(panel.isVisible())

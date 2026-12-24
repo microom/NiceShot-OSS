@@ -1,7 +1,7 @@
 import unittest
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor, QImage, QKeySequence
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -82,8 +82,146 @@ class AnnotationTests(unittest.TestCase):
         QTest.mouseMove(self.canvas, QPoint(*end))
         QTest.mouseRelease(self.canvas, Qt.LeftButton, pos=QPoint(*end))
 
+    def test_pen_stroke_is_independent_and_hit_follows_path(self):
+        c = self.canvas
+        c.mode = 'pen'
+        QTest.mousePress(c, Qt.LeftButton, pos=QPoint(30, 30))
+        QTest.mouseMove(c, QPoint(130, 30))
+        QTest.mouseRelease(c, Qt.LeftButton, pos=QPoint(130, 130))
+        self.assertIs(c.base, self.original)
+        self.assertEqual(len(c.marks), 1)
+        self.assertIsNone(c.hit(QPoint(100, 60)))
+        self.assertEqual(c.hit(QPoint(80, 30)), 0)
+        self.drag((80, 30), (100, 50))
+        self.assertEqual(c.image.pixelColor(80, 30), Qt.white)
+        c.edit_mark(size=14)
+        c.edit_mark(color=QColor('blue'))
+        self.assertEqual(c.image.pixelColor(100, 55), Qt.blue)
+        c.transform_stroke()
+        self.assertEqual(len(c.marks), 2)
+        c.transform_stroke(1.25)
+        self.assertEqual(c.active_mark.shape.boundingRect().width(), 125)
+        self.assertEqual(c.marks[0].shape.boundingRect().width(), 100)
+        c.delete_mark()
+        self.assertEqual(len(c.marks), 1)
+        c.undo()
+        self.assertEqual(len(c.marks), 2)
+        c.redo()
+        self.assertEqual(len(c.marks), 1)
+
+    def test_pen_dot_overdraw_and_crop(self):
+        from PySide6.QtCore import QRect
+        c = self.canvas
+        c.mode = 'pen'
+        self.click(40, 40)
+        self.assertEqual(c.image.pixelColor(40, 40), c.color)
+        self.assertEqual(c.hit(QPoint(40, 40)), 0)
+        QTest.mousePress(c, Qt.LeftButton, Qt.ShiftModifier, QPoint(40, 40))
+        QTest.mouseRelease(c, Qt.LeftButton, Qt.ShiftModifier, QPoint(150, 40))
+        self.assertEqual(len(c.marks), 2)
+        c.cut(QRect(20, 20, 150, 60))
+        self.assertEqual(len(c.marks), 2)
+        self.assertEqual(c.image.pixelColor(90, 20), c.color)
+        c.select_mark(1)
+        c.delete_mark()
+        self.assertEqual(c.image.pixelColor(90, 20), Qt.white)
+        self.assertEqual(c.image.pixelColor(20, 20), c.color)
+
     def click(self, x, y):
         QTest.mouseClick(self.canvas, Qt.LeftButton, pos=QPoint(x, y))
+
+    def test_snap_only_on_move_and_bypass(self):
+        c = self.canvas
+        c.mode = 'rectangle'
+        self.drag((40, 30), (100, 70))
+        self.drag((144, 34), (204, 74))
+        self.assertEqual(c.marks[1].bounds().top(), 34)
+        QTest.mousePress(c, Qt.LeftButton, pos=QPoint(144, 50))
+        QTest.mouseMove(c, QPoint(155, 49))
+        self.assertEqual(c.preview()[1].bounds().top(), 30)
+        self.assertEqual(len(c.snap_guides), 1)
+        c.grab()
+        QTest.mouseRelease(c, Qt.LeftButton, pos=QPoint(155, 49))
+        self.assertEqual(c.marks[1].bounds().top(), 30)
+        self.assertFalse(c.snap_guides)
+        self.assertEqual(c.image.pixelColor(125, 30), Qt.white)
+        c.undo()
+        QTest.mousePress(c, Qt.LeftButton, Qt.AltModifier, QPoint(144, 50))
+        QTest.mouseRelease(c, Qt.LeftButton, Qt.AltModifier, QPoint(155, 49))
+        self.assertEqual(c.marks[1].bounds().top(), 33)
+
+    def test_snap_distance_is_in_screen_pixels(self):
+        from niceshot.ui.annotations import Mark, snap_move
+        rect = self.original.rect()
+        def badge(x, y, size):
+            return Mark.badge(QPoint(x, y), 1, size, QColor('red'))
+        moving = badge(100, 50, 24)
+        other = badge(103, 130, 40)
+        result, guides = snap_move(moving, [other], rect, 1)
+        self.assertEqual(result.bounds().center().x(), 103)
+        self.assertEqual(len(guides), 1)
+        self.assertEqual(snap_move(moving, [other], rect, 2), (moving, []))
+        self.assertEqual(snap_move(moving, [badge(360, 52, 24)], rect, 1), (moving, []))
+
+    def test_number_gap_and_copy_paste(self):
+        p = Panel()
+        self.addCleanup(p.close)
+        p.refresh([('A', self.original), ('B', self.original.copy())], 10)
+        p.show()
+        p.activateWindow()
+        QTest.qWait(50)
+        c = self.canvas = p.canvas
+        p.set_mode('number')
+        for x in (70, 210, 350, 490):
+            self.click(x, c.target().center().y())
+        c.select_mark(1)
+        c.delete_mark()
+        self.assertEqual(c.badge_at(c.target().center()).number, 2)
+        self.click(620, c.target().center().y())
+        self.assertEqual([m.number for m in c.marks], [1, 3, 4, 2])
+        c.select_mark(3)
+        c.delete_mark()
+        c.select_mark(0)
+        c.setFocus()
+        QTest.keySequence(c, QKeySequence(QKeySequence.Copy))
+        QTest.keySequence(c, QKeySequence(QKeySequence.Paste))
+        self.assertEqual([m.number for m in c.marks], [1, 3, 4, 2])
+        self.assertEqual(c.active, 3)
+        self.assertFalse(c.active_mark.bounds().intersects(c.marks[0].bounds()))
+        c.edit_mark(color=QColor('blue'))
+        self.assertNotEqual(c.marks[0].color, c.active_mark.color)
+        c.undo()
+        c.undo()
+        self.assertEqual(c.next_number(), 2)
+        p.items.setCurrentRow(1)
+        p.paste_shortcut()
+        self.assertEqual(c.active_mark.number, 1)
+        self.assertEqual(len(p.history), 2)
+        p.clear_mark_copy()
+        self.assertIsNone(p.copied_mark)
+
+    def test_copy_stroke_and_whole_image_shortcuts(self):
+        panel = Panel()
+        self.addCleanup(panel.close)
+        panel.refresh([('image', self.original)], 10)
+        panel.set_mode('pen')
+        c = self.canvas = panel.canvas
+        c.resize(400, 200)
+        self.drag((30, 30), (90, 60))
+        c.select_mark(0)
+        copies = []
+        panel.copy_image.connect(copies.append)
+        panel.copy_shortcut()
+        self.assertFalse(copies)
+        c.edit_mark(size=20)
+        panel.paste_shortcut()
+        self.assertEqual(len(c.marks), 2)
+        self.assertEqual(c.active_mark.size, 5)
+        self.assertEqual(c.marks[0].size, 20)
+        panel.actions[0].click()
+        c.select_mark(None)
+        panel.copy_shortcut()
+        self.assertEqual(copies, [c.image, c.image])
 
     def test_arrow_and_badges(self):
         c = self.canvas

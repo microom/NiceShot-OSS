@@ -26,6 +26,7 @@ def check_runtime():
 
 def run():
     event = None
+    args = []
     if sys.platform == 'win32' and sys.argv[1:] == ['--check-runtime']:
         sys.exit(check_runtime())
     if sys.platform == 'win32' and sys.argv[1:] != ['--smoke-test']:
@@ -45,7 +46,7 @@ def run():
             return
 
     from niceshot.main import main
-    main(event)
+    main(event, capture_requested=bool(args))
 
 if __name__ == '__main__':
     run()

@@ -2,12 +2,13 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QPoint, QSettings, Qt
-from PySide6.QtGui import QPixmap, QScreen
+from PySide6.QtCore import QEvent, QPoint, QSettings, Qt
+from PySide6.QtGui import QImage, QPixmap, QScreen
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox
 
 from niceshot import COPYRIGHT, SOURCE_URL, __version__
+from niceshot.i18n import set_language
 from niceshot.main import NiceShot
 from niceshot.platform.native import MAC
 from niceshot.ui.settings import SettingsDialog
@@ -17,12 +18,17 @@ app = QApplication.instance() or QApplication([])
 
 class SettingsTests(unittest.TestCase):
     def setUp(self):
+        # Accepting the settings dialog can switch to the host's language.
+        self.addCleanup(set_language, 'ja')
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.settings = QSettings(tmp.name + '/settings.ini', QSettings.IniFormat)
         self.keys = Mock()
         self.keys.update_extras.side_effect = lambda states: ['オフ'] * len(states)
         self.dialog = SettingsDialog(None, self.settings, self.keys, 10, True, 4, False)
+        # The capture test parents this dialog to the editor. Dispose it before Qt shutdown.
+        self.addCleanup(app.sendPostedEvents, self.dialog, QEvent.DeferredDelete)
+        self.addCleanup(self.dialog.deleteLater)
         self.addCleanup(self.dialog.close)
 
     def test_about_versions(self):
@@ -162,8 +168,79 @@ class SettingsTests(unittest.TestCase):
         service.notifications = False
         return service
 
+    def test_first_launch_opens_editor_once(self):
+        service = self.capture_service()
+        service.show_on_first_launch()
+        self.assertTrue(service.panel.isVisible())
+        service.panel.close()
+        service.show_on_first_launch()
+        self.assertFalse(service.panel.isVisible())
+
+    def test_upgrade_keeps_tray_startup(self):
+        self.settings.setValue('notifications', False)
+        service = self.capture_service()
+        service.show_on_first_launch()
+        self.assertFalse(service.panel.isVisible())
+
+    def test_capture_sound_is_independent_of_notifications(self):
+        service = self.capture_service()
+        image = QImage(8, 8, QImage.Format_ARGB32)
+        image.fill(Qt.white)
+        with patch('niceshot.main.play_capture_sound') as beep, patch.object(QApplication, 'clipboard'), \
+                patch.object(QMessageBox, 'warning'):
+            service.copy(QImage())
+            service.copy_to_clipboard(image)
+            beep.assert_not_called()
+            self.assertTrue(self.dialog.sound.isChecked())
+            service.copy(image)
+            beep.assert_called_once()
+            self.dialog.sound.setChecked(False)
+            self.dialog.accept()
+            self.assertFalse(self.settings.value('captureSound', True, type=bool))
+            service.copy(image)
+            beep.assert_called_once()
+            self.dialog.sound.setChecked(True)
+            self.dialog.accept()
+            service.copy(image)
+            self.assertEqual(beep.call_count, 2)
+
+    def test_show_after_capture(self):
+        service = self.capture_service()
+        service.notifications = True
+        option = self.dialog.show_after_capture
+        self.assertFalse(option.isChecked())
+        self.dialog.limit.setValue(0)
+        self.assertFalse(option.isEnabled())
+        self.dialog.limit.setValue(10)
+        self.assertTrue(option.isEnabled())
+        option.setChecked(True)
+        self.dialog.accept()
+        self.assertTrue(self.settings.value('showAfterCapture', False, type=bool))
+        frame = QImage(50, 30, QImage.Format_ARGB32)
+        frame.fill(Qt.blue)
+        with patch.object(QApplication, 'clipboard') as clipboard, \
+                patch('niceshot.main.play_capture_sound') as sound, \
+                patch('niceshot.main.check_permission'), patch('niceshot.main.snapshot', return_value=frame), \
+                patch.object(service.notice, 'notify') as notify, patch.object(QMessageBox, 'warning'):
+            service.captured(QImage())
+            service.finish_capture()
+            self.assertFalse(service.panel.isVisible())
+            service.pending = True
+            service.take_shot(1)
+            self.assertTrue(service.panel.isVisible())
+            self.assertIs(service.panel.current, frame)
+            clipboard.return_value.setImage.assert_called_once_with(frame)
+            sound.assert_called_once()
+            notify.assert_not_called()
+            service.panel.close()
+            service.set_limit(0)
+            service.take_shot(1)
+            self.assertFalse(service.panel.isVisible())
+            notify.assert_called_once()
+
     def test_capture_while_editing_settings(self):
         service = self.capture_service()
+        self.settings.setValue('showAfterCapture', True)
         service.show_panel()
         dialog = self.dialog
         dialog.setParent(service.panel, dialog.windowFlags())

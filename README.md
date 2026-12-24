@@ -2,22 +2,26 @@
 
 **画面をドラッグして、すぐ貼り付け。**
 
-Microsoft Store 0.3.0.0 · [ライセンスとソースコード](docs/store/ja.md) · [License and source code](docs/store/en.md)
-
 NiceShot は Windows と macOS で使えるスクリーンショットツールです。撮った画像はそのままチャットや資料に貼り付けられます。手順を説明したいときは、履歴を開いて矢印や番号を加え、もう一度コピーできます。
 
-**Store 0.3.0.0 をお使いの方へ**　[対応ソースと依存ライブラリ](https://github.com/microom/NiceShot-OSS/releases/tag/v0.3.0)を入手できます。アプリ内で `1.0.0-dev` と表示される版です。About の表示は [v0.3.1](https://github.com/microom/NiceShot-OSS/releases/tag/v0.3.1) で修正しました。
+[**1.0.0 のソースを入手 / Download source**](https://github.com/microom/NiceShot-OSS/releases/tag/v1.0.0) · [変更履歴 / Changes](CHANGELOG.md) · [以前のバージョン / All releases](https://github.com/microom/NiceShot-OSS/releases)
 
-For Microsoft Store package 0.3.0.0 (shown as `1.0.0-dev`), download the [matching source and dependencies](https://github.com/microom/NiceShot-OSS/releases/tag/v0.3.0). See [all releases](https://github.com/microom/NiceShot-OSS/releases) for other versions.
+Capture a screen, window or region, then paste it directly into a chat or document. Open history to add arrows, numbered steps or text. On Windows, press **Ctrl + Alt + 4** to capture a region and **Ctrl + Alt + 5** to open history.
+
+[ライセンスと対応ソース](docs/store/ja.md) · [License and source](docs/store/en.md) · [プライバシー](docs/privacy/ja.md) · [Privacy](docs/privacy/en.md)
 
 [最初の1枚](#最初の1枚) · [ショートカット](#ショートカット) · [連続撮影](#連続撮影) · [ソースからビルドする](#ソースからビルドする) · [ライセンス](#ライセンス)
 
 ## 最初の1枚
 
-1. NiceShot を起動します。Windows では通知領域、macOS ではメニューバーにアイコンが表示されます。起動直後にウィンドウは開きません。
+1. NiceShot を起動します。Windows では通知領域、macOS ではメニューバーにアイコンが表示されます。初回起動時は編集画面も開きます。
 2. Windows では **Ctrl + Alt + 4**、macOS では **Control + Option + 4** を押します。
-3. 撮りたい範囲をドラッグします。マウスを離すと画像がクリップボードに入ります。取り消すときは Esc を押します。
+3. 撮りたい画面にマウスを移動し、範囲をドラッグします。マウスを離すと画像がクリップボードに入ります。Esc または右クリックで取り消せます。
 4. 貼り付け先で **Ctrl + V** または **⌘ + V** を押します。
+
+複数の画面を使っている場合は、範囲指定の開始時に各画面の画像を一時的に保持します。マウスがある画面だけが暗くなり、ドラッグを始めるとその画面に固定されます。履歴には選んだ範囲だけが残ります。
+
+On multiple monitors, region capture freezes all displays. Move the pointer to choose a screen, then drag within that screen. Only the selected area goes into history.
 
 macOS では、初回にシステム設定で画面収録を許可してください。ショートカットがほかのアプリと競合する場合は、アイコンのメニューからも撮影できます。
 
@@ -31,6 +35,12 @@ macOS では、初回にシステム設定で画面収録を許可してくだ�
 | 履歴を開いて編集 | Ctrl + Alt + 5 | Control + Option + 5 |
 
 Windows では「設定 → ショートカット」で Print Screen を範囲撮影に割り当てられます。登録できないときは、Windows の画面切り取り設定や Dropbox などのスクリーンショット設定を確認してください。
+
+## 撮影後すぐに編集する
+
+「設定 → 一般 → 撮影後にNiceShotを表示」をオンにすると、履歴が有効なときは単発撮影の直後に編集画面が開きます。撮影時の操作音も「一般」で切り替えられます。
+
+画像を拡大・縮小するには **Shift + ホイール**、表示位置を動かすには **スペース + ドラッグ**、表示を戻すには **Ctrl + 0**（Mac は **⌘ + 0**）を使います。
 
 ## 画像に書き込む
 
@@ -46,7 +56,13 @@ Windows では「設定 → ショートカット」で Print Screen を範囲�
 
 機密情報が写っている場合は、ぼかしだけに頼らず、該当部分を切り取ってから共有用の画像を確認してください。
 
-編集が終わったら **Ctrl + C**（Mac は **⌘ + C**）でコピー、**Ctrl + S**（Mac は **⌘ + S**）で保存できます。
+ペンで描いた線は一筆ずつドラッグで移動できます。クリックして色や太さを変更したり、右クリックで複製・拡大・縮小・削除したりできます。線の上から描き始めるときは Shift を押しながらドラッグします。
+
+配置済みの注釈を動かすと、近くの注釈の端や中心に吸着します。Alt（Mac は Option）を押しながら動かすと自由に移動できます。
+
+注釈を選んだ状態で **Ctrl + C → Ctrl + V**（Mac は **⌘ + C → ⌘ + V**）を押すと、注釈を複製できます。番号の新規配置や貼り付けには、空いている最小の番号が使われます。
+
+画像全体は、注釈の選択を解除して **Ctrl + C**（Mac は **⌘ + C**）でコピー、**Ctrl + S**（Mac は **⌘ + S**）で保存できます。
 
 ## 連続撮影
 
@@ -56,7 +72,9 @@ Windows では「設定 → ショートカット」で Print Screen を範囲�
 2. 自動撮影なら間隔と枚数を選びます。初期の間隔は1秒です。自分のペースで撮る場合は「手動」を選びます。
 3. 「新規撮影」を押します。手動では「次の1枚」で撮影を進めます。指定枚数に達するか「停止」を押すと、最新の画像が編集画面に開きます。
 
-「全て保存」で、**連続撮影前の画像を含む履歴全体**を古い順に連番で保存できます。履歴が2枚以上あれば、右の ▼ からアニメGIFにも書き出せます。
+「全て保存」で、**連続撮影前の画像を含む履歴全体**を連番で保存できます。履歴が2枚以上あれば、右の ▼ からアニメGIFにも書き出せます。
+
+履歴内で画像をドラッグすると並べ替えられます。連番保存とGIFは下から上へ番号順（#01、#02…）に出力されます。「撮影順に戻す」で元の順序に戻せます。
 
 履歴は初期設定で10枚、最大50枚です。上限を超えると古い画像から消えます。編集画面を閉じても常駐しますが、NiceShot を終了すると履歴は消えるので、残したい画像は先に保存してください。
 

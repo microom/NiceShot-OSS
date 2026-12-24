@@ -37,6 +37,15 @@ def build(portable=False, vc1444_dir=None):
         work = work / variant
         dist = dist / variant
     work.mkdir(parents=True, exist_ok=True)
+    # Compile the optional operation sound into PYZ, never ship a loose audio file.
+    sound = root / 'build' / 'capture.wav'
+    audio = sound.read_bytes() if sound.is_file() else b''
+    if audio and not (audio.startswith(b'RIFF') and audio[8:12] == b'WAVE'):
+        raise ValueError('Expected a PCM WAV file in build/capture.wav')
+    generated = work / 'generated'
+    generated.mkdir(exist_ok=True)
+    (generated / '_niceshot_audio.py').write_text(f'WAV = {audio!r}\n', encoding='ascii')
+    print('Capture sound:', 'embedded' if audio else 'system default', flush=True)
     notices = work / 'notices.json'
     subprocess.run([sys.executable, '-m', 'niceshot.notices', str(notices)], cwd=src, check=True)
     args = ['--workpath', str(work / 'pyinstaller'), '--distpath', str(dist), '--noconfirm']
@@ -51,7 +60,8 @@ def build(portable=False, vc1444_dir=None):
     else:
         icons = root / 'assets' / 'icons'
         app_icon = icons / ('NiceShot.icns' if sys.platform == 'darwin' else 'NiceShot.ico')
-        args.extend(['--paths', str(src), '--specpath', str(work), '--windowed', '--onedir',
+        args.extend(['--paths', str(src), '--paths', str(generated),
+                     '--specpath', str(work), '--windowed', '--onedir',
                      '--name=NiceShot', '--icon', str(app_icon),
                      '--add-data', f"{icons / '*.svg'}{os.pathsep}assets/icons",
                      '--add-data', f'{notices}{os.pathsep}assets',

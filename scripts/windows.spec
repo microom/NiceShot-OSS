@@ -8,7 +8,7 @@ crt = Path(sys.argv[sys.argv.index('--vc1444-dir') + 1]) if '--vc1444-dir' in sy
 work = root / 'build' / ('portable-vc1444' if crt else 'portable' if portable else '')
 icons = root / 'assets/icons'
 a = Analysis([str(root / 'src/niceshot/__main__.py')],
-             pathex=[str(root / 'src')],
+             pathex=[str(root / 'src'), str(work / 'generated')],
              datas=[(str(icons / '*.svg'), 'assets/icons'), (str(work / 'notices.json'), 'assets')])
 
 # Windows 10+ supplies the Universal CRT. Never redistribute copies found on PATH.

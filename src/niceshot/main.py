@@ -8,11 +8,12 @@ from PySide6.QtWidgets import (QApplication, QMenu, QSystemTrayIcon, QFileDialog
 from niceshot.i18n import set_language, tr
 from niceshot.platform.native import (MAC, KEYS, Hotkeys, check_permission,
                                       ensure_window_visible, set_switcher_visible)
+from niceshot.platform.sound import play_capture_sound
 from niceshot.ui.shortcuts import preferences
 from niceshot.ui.settings import SettingsDialog
 from niceshot.notices import notices
 from niceshot.capture.picker import WindowPicker
-from niceshot.ui.canvas import Canvas
+from niceshot.capture.region import RegionSelection, snapshot
 from niceshot.ui.controls import set_app_appearance
 from niceshot.ui.panel import Panel, CaptureNotice
 from niceshot.export.images import batch, encode, animation
@@ -32,8 +33,10 @@ class NiceShot(QObject):
         set_app_appearance(self.settings.value('appearance', 'system'))
         self.limit = self.settings.value('limit', 10, type=int)
         self.history = []
+        # Keep insertion order independent of display order, including deleted rows.
+        self.capture_order = []
         self.deleted = []
-        self.overlay = None
+        self.selection = None
         self.picker = None
         self.region = None
         self.series_options = None
@@ -57,6 +60,8 @@ class NiceShot(QObject):
         self.panel.import_requested.connect(self.import_images)
         self.panel.copy_image.connect(self.copy_to_clipboard)
         self.panel.duplicate_image.connect(self.duplicate_image)
+        self.panel.items.reordered.connect(self.move_image)
+        self.panel.reset_order.clicked.connect(self.reset_order)
         self.panel.remove_image.connect(self.remove_image)
         self.panel.restore_image.connect(self.restore_image)
         self.panel.save_image.connect(lambda im: self.save([im]))
@@ -149,6 +154,14 @@ class NiceShot(QObject):
             visible = self.restore_panel or self.panel.isVisible()
             set_switcher_visible(visible)
 
+    def show_on_first_launch(self):
+        # Older installations have preferences but no startup marker.
+        if self.settings.allKeys():
+            return
+        self.show_panel()
+        if self.panel.isVisible():
+            self.settings.setValue('startup/initialized', True)
+
     def show_panel(self):
         if self.pending or self.overlay:
             return
@@ -178,6 +191,40 @@ class NiceShot(QObject):
     def update_panel(self):
         self.panel.refresh(self.history, self.limit)
 
+    def chronological(self):
+        entries = {id(entry): entry for entry in self.history}
+        return [entries[key] for key in self.capture_order if key in entries]
+
+    def move_image(self, source, target):
+        if source == target or not (0 <= source < len(self.history) and 0 <= target < len(self.history)):
+            return
+        self.history.insert(target, self.history.pop(source))
+        self.panel.refresh(self.history, self.limit, target)
+        self.update_order_button()
+
+    def reset_order(self):
+        selected = self.panel.current
+        self.history[:] = self.chronological()
+        # Deleted rows return in LIFO order. Recompute their slots after a reset.
+        order = [id(entry) for entry in self.history]
+        for i in reversed(range(len(self.deleted))):
+            _, entry, draft = self.deleted[i]
+            newer = self.capture_order[:self.capture_order.index(id(entry))]
+            slot = sum(key in newer for key in order)
+            self.deleted[i] = (slot, entry, draft)
+            order.insert(slot, id(entry))
+        row = next((i for i, (_, im) in enumerate(self.history) if im is selected), 0)
+        self.panel.refresh(self.history, self.limit, row)
+        self.update_order_button()
+
+    def update_order_button(self):
+        self.panel.reset_order.setVisible(any(a is not b for a, b in zip(self.history, self.chronological())))
+
+    def trim_history(self):
+        keep = {id(entry) for entry in self.chronological()[:self.limit]}
+        self.history[:] = [entry for entry in self.history if id(entry) in keep]
+        self.update_order_button()
+
     def remove_image(self, row):
         if 0 <= row < len(self.history):
             self.notice.hide()
@@ -187,6 +234,7 @@ class NiceShot(QObject):
             self.deleted.append((row, entry, draft))
             del self.deleted[:-5]
             self.panel.refresh(self.history, self.limit, row)
+            self.update_order_button()
             self.panel.set_restore_available(True)
             self.populate()
 
@@ -195,6 +243,7 @@ class NiceShot(QObject):
             return
         row, entry, draft = self.deleted.pop()
         self.history.insert(row, entry)
+        self.update_order_button()
         if draft is not None:
             self.panel.drafts[entry[1].cacheKey()] = draft
         self.panel.refresh(self.history, self.limit, row)
@@ -246,7 +295,7 @@ class NiceShot(QObject):
             self.forget_deleted()
         self.limit = n
         self.settings.setValue('limit', n)
-        del self.history[n:]
+        self.trim_history()
         self.notice.hide()
         self.panel.refresh(self.history, self.limit, self.panel.items.currentRow())
 
@@ -254,6 +303,8 @@ class NiceShot(QObject):
         self.stop_series()
         if QMessageBox.question(None, 'NiceShot', tr('すべての履歴を消去しますか？')) == QMessageBox.Yes:
             self.history.clear()
+            self.capture_order.clear()
+            self.update_order_button()
             self.forget_deleted()
             self.notice.hide()
             self.update_panel()
@@ -321,43 +372,31 @@ class NiceShot(QObject):
                 self.picker.start(repeat=self.series_options is not None, dialog=modal)
                 return
             screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
-            image = screen.grabWindow(0).toImage()
-            image.setDevicePixelRatio(1)
-            if image.isNull():
-                raise RuntimeError(tr('画面を取得できません。'))
             if mode == 1:
+                image = snapshot(screen)
                 if self.series_options:
                     self.start_series(image, image.rect(), screen, image.size(), *self.series_options)
                 else:
                     self.captured(image)
                 return
-            self.overlay = Canvas(image, True)
-            if modal:
-                # Qt only dispatches input to the modal window and its children.
-                self.overlay.setParent(modal, self.overlay.windowFlags())
-            if self.series_options:
-                size = image.size()
-                self.overlay.selected.connect(lambda frame, area: self.start_series(
-                    frame, area, screen, size, *self.series_options))
-            else:
-                self.overlay.selected.connect(lambda frame, area: self.captured(frame))
-            self.overlay.setGeometry(screen.geometry())
-            self.overlay.setAttribute(Qt.WA_DeleteOnClose)
-            self.overlay.destroyed.connect(self.release_overlay)
-            if MAC:
-                self.overlay.show()
-            else:
-                self.overlay.showFullScreen()
-            self.overlay.raise_()
-            self.overlay.activateWindow()
+            self.selection = RegionSelection(self)
+            self.selection.selected.connect(self.region_selected)
+            self.selection.finished.connect(self.release_overlay, Qt.QueuedConnection)
+            self.selection.begin(screen, modal)
         except Exception as error:
+            if self.selection:
+                # The error dialog runs a nested event loop. Restore only in finally.
+                self.selection.blockSignals(True)
+                self.selection.dismiss()
+                self.selection.deleteLater()
+                self.selection = None
             if self.picker:
                 self.picker.deleteLater()
                 self.picker = None
             QMessageBox.warning(None, tr('撮影できません'), str(error))
         finally:
             self.pending = self.picker is not None
-            if not self.pending and not self.overlay:
+            if not self.pending and not self.selection:
                 self.finish_capture()
 
     def window_finished(self, image, error):
@@ -468,9 +507,16 @@ class NiceShot(QObject):
 
     def captured(self, image):
         self.copy(image)
-        if self.notifications and not self.restore_panel and not image.isNull():
-            screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
-            self.notice.notify(screen, bool(self.history))
+        if image.isNull():
+            return
+        # Wait for the selection overlay to close before displaying the new image.
+        if (self.history and self.settings.value('showAfterCapture', False, type=bool)
+                and not isinstance(QApplication.activeModalWidget(), SettingsDialog)):
+            self.restore_panel = True
+        if self.notifications and not self.restore_panel:
+            screen = QApplication.primaryScreen()
+            if screen:
+                self.notice.notify(screen, bool(self.history))
 
     def finish_capture(self):
         if self.restore_panel:
@@ -479,8 +525,19 @@ class NiceShot(QObject):
         elif isinstance(dialog := QApplication.activeModalWidget(), SettingsDialog):
             dialog.activateWindow()
 
+    @property
+    def overlay(self):
+        return self.selection.active if self.selection else None
+
+    def region_selected(self, image, area, screen, size):
+        if self.series_options:
+            self.start_series(image, area, screen, size, *self.series_options)
+        else:
+            self.captured(image)
+
     def release_overlay(self):
-        self.overlay = None
+        self.selection.deleteLater()
+        self.selection = None
         self.finish_capture()
 
     def copy_to_clipboard(self, image):
@@ -510,6 +567,8 @@ class NiceShot(QObject):
             return
         QApplication.clipboard().setImage(image)
         self.add_history(image)
+        if self.settings.value('captureSound', True, type=bool):
+            play_capture_sound()
 
     def import_images(self, mime):
         if not self.limit:
@@ -554,8 +613,12 @@ class NiceShot(QObject):
 
     def prepend_images(self, images):
         stamp = datetime.now().strftime('%H:%M:%S')
-        self.history[:0] = [(stamp, im) for im in images]
-        del self.history[self.limit:]
+        added = [(stamp, im) for im in images]
+        live = {id(entry) for entry in self.history}
+        live.update(id(entry) for _, entry, _ in self.deleted)
+        self.capture_order = [id(entry) for entry in added] + [key for key in self.capture_order if key in live]
+        self.history[:0] = added
+        self.trim_history()
         # New images take priority. Never evict a live image to undo a deletion.
         if self.deleted:
             slots = self.limit - len(self.history)
@@ -606,7 +669,7 @@ class NiceShot(QObject):
             self.panel.show_saved(destination)
 
 
-def main(clip_event=None):
+def main(clip_event=None, *, capture_requested=False):
     app = QApplication(sys.argv)
     app.setApplicationName('NiceShot')
     app.setWindowIcon(icon())
@@ -617,4 +680,6 @@ def main(clip_event=None):
         clip_event.listen(app, lambda: service.requested.emit(0))
     if MAC:
         QTimer.singleShot(0, service.install_reopen)
+    if not capture_requested and '--smoke-test' not in sys.argv:
+        service.show_on_first_launch()
     sys.exit(app.exec())

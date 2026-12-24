@@ -1,5 +1,18 @@
 # ソースからビルドする
 
+## 操作音の準備（任意） / Optional capture sound
+
+音源を用意しない場合は OS の通知音を使います。配布版と同じ音を使うには、[効果音ラボ](https://soundeffect-lab.info/sound/button/) で「決定ボタンを押す35」を入手し、仮想環境で次を実行してから通常のビルドを行います。変換ツールは配布物には入りません。
+
+The system sound is the default for source builds. To embed a local sound on Windows or macOS, run these commands in your build environment before packaging. Replace the path with your local MP3.
+
+```sh
+python -m pip install miniaudio==1.71
+python scripts/prepare_sound.py "path/to/capture.mp3"
+```
+
+ビルド時に `build/capture.wav` があれば実行ファイルに組み込みます。The build embeds the generated WAV in the executable. Keep audio assets out of source archives.
+
 このフォルダーを作業ディレクトリとして実行します。依存パッケージの取得にはインターネット接続が必要です。既に NiceShot が起動している場合は、履歴を保存して終了してから自分でビルドしたアプリを起動してください。
 
 ## Windows x64

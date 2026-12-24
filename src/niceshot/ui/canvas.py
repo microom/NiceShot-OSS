@@ -1,13 +1,13 @@
 from time import monotonic
 from niceshot.i18n import tr
 from niceshot.ui import crop
-from niceshot.ui.annotations import Mark, text_font
-from PySide6.QtCore import Qt, QRect, QPoint, Signal
+from niceshot.ui.annotations import Mark, snap_move, text_font
+from PySide6.QtCore import Qt, QRect, QPoint, QPointF, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion, QGuiApplication, QFontMetricsF
 from PySide6.QtWidgets import QWidget, QLineEdit, QMenu
 
 
-DRAG_TOOLS = ('arrow', 'rectangle', 'spotlight', 'blur')
+DRAG_TOOLS = ('pen', 'arrow', 'rectangle', 'spotlight', 'blur')
 
 
 class Caption(QLineEdit):
@@ -57,12 +57,15 @@ class Canvas(QWidget):
     selection_changed = Signal()
     crop_changed = Signal()
     wheel_steps = Signal(int)
+    zoom_changed = Signal()
 
     def __init__(self, image, overlay=False):
         super().__init__()
         self.base = self.image = image
         self.marks = ()
         self.moving = None
+        self.snap_guides = []
+        self.free_move = False
         self.active = None
         self.editing = None
         self.hover = None
@@ -71,8 +74,13 @@ class Canvas(QWidget):
         self.wheel_remainder = 0
         self.wheel_mark = None
         self.wheel_time = 0
+        self.zoom = 1.
+        self.view_offset = QPointF()
+        self.pan_drag = None
+        self.hand = False
         self.setMouseTracking(not overlay)
         self.overlay = overlay
+        self.dimmed = overlay
         self.background = QColor('#e9edf2')
         self.mode = 'crop'
         self.crop_area = None
@@ -100,7 +108,7 @@ class Canvas(QWidget):
         if overlay:
             self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
 
-    def target(self):
+    def fitted(self):
         if self.overlay:
             return self.rect()
         margin = min(16, self.width()//5, self.height()//5) if self.mode == 'crop' else 0
@@ -111,6 +119,44 @@ class Canvas(QWidget):
         rect = QRect(QPoint(), size)
         rect.moveCenter(self.rect().center())
         return rect
+
+    def target(self):
+        rect = self.fitted()
+        if self.zoom != 1:
+            rect.translate(round(self.view_offset.x() * rect.width()),
+                           round(self.view_offset.y() * rect.height()))
+            rect.setSize(rect.size() * self.zoom)
+        return rect
+
+    def move_view(self, offset):
+        # Fractions of the fitted dimensions survive window and toolbar resizes.
+        # Keep the original fitted rectangle covered, including at the edges.
+        self.view_offset = QPointF(max(1-self.zoom, min(0., offset.x())),
+                                   max(1-self.zoom, min(0., offset.y())))
+        self.update_caption()
+
+    def zoom_at(self, point, factor):
+        previous = self.zoom
+        self.zoom = max(1., min(16., previous * factor))
+        if self.zoom < 1.000001:
+            self.zoom = 1.
+        if self.zoom == previous:
+            return
+        fit = self.fitted()
+        anchor = QPointF((point.x()-fit.x()) / fit.width(), (point.y()-fit.y()) / fit.height())
+        self.move_view(anchor + (self.view_offset - anchor) * (self.zoom / previous))
+        if self.zoom == 1:
+            self.stop_pan()
+        self.zoom_changed.emit()
+
+    def reset_zoom(self):
+        if self.start is None and self.crop_drag is None:
+            self.zoom_at(QPointF(), 0.)
+
+    def stop_pan(self):
+        self.pan_drag = None
+        self.hand = False
+        self.setCursor(Qt.IBeamCursor if self.mode == 'text' else Qt.CrossCursor)
 
     def crop_rect(self):
         return crop.display_rect(self.crop_area or self.base.rect(), self.base.rect(), self.target())
@@ -130,7 +176,7 @@ class Canvas(QWidget):
 
     def cut(self, area):
         marks = tuple(m.moved(-area.topLeft()) for m in self.marks
-                      if m.shape.boundingRect().intersects(area.toRectF()))
+                      if m.bounds().intersects(area.toRectF()))
         self.commit(self.base.copy(area), marks)
 
     def adjust_crop(self, origin, dx, dy):
@@ -143,9 +189,41 @@ class Canvas(QWidget):
         return QPoint(max(0, min(self.image.width()-1, int((point.x()-r.x())*self.image.width()/r.width()))),
                       max(0, min(self.image.height()-1, int((point.y()-r.y())*self.image.height()/r.height()))))
 
+    def selection_rect(self, a, b):
+        if not self.overlay:
+            return QRect(a, b).normalized()
+        # Reversing an inclusive QRect can otherwise drop the outermost pixels.
+        return QRect(QPoint(min(a.x(), b.x()), min(a.y(), b.y())),
+                     QPoint(max(a.x(), b.x()), max(a.y(), b.y())))
+
+    def next_number(self):
+        used = {mark.number for mark in self.marks}
+        number = 1
+        while number in used:
+            number += 1
+        return number
+
     def badge_at(self, point):
-        number = max((m.number for m in self.marks), default=0) + 1
-        return Mark.badge(self.pixel(point), number, self.number_size, self.color).fit(self.base.rect())
+        return Mark.badge(self.pixel(point), self.next_number(), self.number_size, self.color).fit(self.base.rect())
+
+    def paste_mark(self, mark):
+        if mark.number:
+            mark = Mark.badge(mark.bounds().center(), self.next_number(), mark.size, mark.color)
+        # Prefer a visible offset even when the original touches an image edge.
+        box = mark.bounds()
+        dx = 12 if box.right() + 12 < self.base.width() else -12
+        dy = 12 if box.bottom() + 12 < self.base.height() else -12
+        clone = mark.moved(QPoint(dx, dy)).fit(self.base.rect())
+        if mark.number:
+            # Try adjacent slots first so both numbers stay readable.
+            occupied = [m.bounds() for m in self.marks if m.number]
+            step = mark.size + 8
+            for offset in (QPoint(step, 0), QPoint(0, step), QPoint(-step, 0), QPoint(0, -step)):
+                candidate = mark.moved(offset).fit(self.base.rect())
+                if not any(candidate.bounds().intersects(other) for other in occupied):
+                    clone = candidate
+                    break
+        self.commit(self.base, self.marks + (clone,), len(self.marks))
 
     def draw_guides(self, p, target):
         # Guides are drawn on the widget only, never on the exported image.
@@ -160,7 +238,7 @@ class Canvas(QWidget):
         p.scale(target.width()/self.base.width(), target.height()/self.base.height())
         p.setRenderHint(QPainter.Antialiasing)
         if self.active is not None:
-            rect = p.transform().mapRect(self.active_mark.shape.boundingRect())
+            rect = p.transform().mapRect(self.active_mark.bounds())
             p.save()
             p.resetTransform()
             rect.adjust(-4, -4, 4, 4)
@@ -179,9 +257,9 @@ class Canvas(QWidget):
             p.setRenderHint(QPainter.SmoothPixmapTransform, not self.overlay)
             target = self.target()
             editing = not self.overlay and not self.caption.isHidden()
-            dragging = self.start is not None and (self.moving is not None or self.mode in DRAG_TOOLS or self.mode == 'pen')
+            dragging = self.start is not None and (self.moving is not None or self.mode in DRAG_TOOLS)
             if editing or dragging:
-                p.drawImage(target, self.stroke if dragging and self.mode == 'pen' else self.base)
+                p.drawImage(target, self.base)
                 p.save()
                 p.setClipRect(target)
                 p.translate(target.topLeft())
@@ -189,7 +267,12 @@ class Canvas(QWidget):
                 if editing:
                     self.draw_marks(p, self.text_preview())
                 else:
-                    self.draw_marks(p, self.marks if self.mode == 'pen' else self.preview())
+                    self.draw_marks(p, self.preview())
+                    if self.moving is not None and self.snap_guides:
+                        pen = QPen(QColor('#f02a88'), 1, Qt.DashLine)
+                        pen.setCosmetic(True)
+                        p.setPen(pen)
+                        p.drawLines(self.snap_guides)
                 p.restore()
             else:
                 p.drawImage(target, self.image)
@@ -202,15 +285,15 @@ class Canvas(QWidget):
             if not self.overlay and self.mode == 'crop' and not selecting and not self.base.isNull():
                 crop.draw(p, target, self.crop_rect(), self.crop_handle)
             if selecting:
-                area = QRect(self.start, self.end).normalized().intersected(self.target())
+                area = self.selection_rect(self.start, self.end).intersected(self.target())
                 p.setClipRegion(QRegion(self.rect()) - QRegion(area))
-            if self.overlay or selecting:
+            if self.dimmed or selecting:
                 p.fillRect(self.rect(), QColor(0, 5, 17, 105))
             if selecting:
                 p.setClipping(False)
                 p.setPen(QPen(QColor('#51e3d1'), 2))
                 p.drawRect(area.adjusted(0, 0, -1, -1))
-                size = QRect(self.pixel(self.start), self.pixel(self.end)).normalized()
+                size = self.selection_rect(self.pixel(self.start), self.pixel(self.end))
                 label = QRect(max(0, min(area.x(), self.width()-140)), max(0, area.y()-32), 140, 28)
                 p.fillRect(label, QColor('#192331'))
                 p.setPen(Qt.white)
@@ -223,7 +306,17 @@ class Canvas(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         lights = QPainterPath()
         lights.setFillRule(Qt.WindingFill)
-        source = self.stroke if self.mode == 'pen' and self.start is not None else self.base
+        source = self.base
+        # Preserve the pen layer beneath blur, spotlights and labels.
+        strokes = [m for m in marks if m.kind == 'pen']
+        if strokes and any(m.kind == 'blur' for m in marks):
+            source = self.base.copy()
+            with QPainter(source) as layer:
+                layer.setRenderHint(QPainter.Antialiasing)
+                for stroke in strokes:
+                    stroke.draw(layer)
+        for stroke in strokes:
+            stroke.draw(painter)
         for blur in sorted((m for m in marks if m.kind == 'blur'), key=lambda m: m.size):
             blur.draw_blur(painter, source)
         for mark in marks:
@@ -235,7 +328,7 @@ class Canvas(QWidget):
             background.addRect(self.base.rect().toRectF())
             painter.fillPath(background.subtracted(lights), QColor(0, 0, 0, 110))
         for mark in marks:
-            if mark.kind not in ('spotlight', 'blur'):
+            if mark.kind not in ('spotlight', 'blur', 'pen'):
                 mark.draw(painter)
 
     def render_image(self):
@@ -264,6 +357,17 @@ class Canvas(QWidget):
         if i is not None and self.start is None and self.caption.isHidden():
             self.commit(self.base, self.marks[:i] + self.marks[i+1:])
 
+    def transform_stroke(self, factor=None):
+        mark = self.active_mark
+        if not mark or mark.kind != 'pen' or self.start is not None:
+            return
+        if factor is None:
+            self.paste_mark(mark)
+        else:
+            scaled = mark.scaled_stroke(factor).fit(self.base.rect())
+            i = self.active
+            self.commit(self.base, self.marks[:i] + (scaled,) + self.marks[i+1:], i)
+
     def edit_mark(self, wheel=False, **changes):
         i = self.active
         if i is None or self.start is not None:
@@ -286,6 +390,8 @@ class Canvas(QWidget):
 
     def restore(self, state, active=None):
         self.clear_crop()
+        if self.base.size() != state[0].size():
+            self.reset_zoom()
         self.base, self.marks = state
         self.select_mark(active)
         self.render_image()
@@ -307,12 +413,16 @@ class Canvas(QWidget):
             self.restore(self.redo_stack.pop())
 
     def hit(self, point):
-        if not self.marks or self.mode in ('pen', 'crop'):
+        if not self.marks or self.mode == 'crop':
             return None
         pixel = self.pixel(point)
         tolerance = max(2, 5 * self.image.width() / self.target().width())
-        for i in reversed(range(len(self.marks))):
+        # Hit foreground annotations before the pen layer.
+        indices = reversed(range(len(self.marks)))
+        for i in sorted(indices, key=lambda i: self.marks[i].kind == 'pen'):
             mark = self.marks[i]
+            if self.mode == 'pen' and mark.kind != 'pen':
+                continue
             # The light boundary should not block a label or arrow placed over it.
             if mark.kind in ('spotlight', 'blur') and self.mode != mark.kind:
                 continue
@@ -323,12 +433,19 @@ class Canvas(QWidget):
     def preview(self):
         start, end = self.pixel(self.start), self.pixel(self.end)
         if self.moving is not None:
+            self.snap_guides = []
             if start == end:
                 return self.marks
             i = self.moving
             mark = self.marks[i].moved(end - start).fit(self.base.rect())
+            if not self.free_move:
+                others = self.marks[:i] + self.marks[i+1:]
+                scale = self.target().width() / self.base.width()
+                mark, self.snap_guides = snap_move(mark, others, self.base.rect(), scale)
             return self.marks[:i] + (mark,) + self.marks[i+1:]
-        if self.mode == 'arrow':
+        if self.mode == 'pen':
+            mark = Mark('pen', self.stroke, self.color, self.thickness)
+        elif self.mode == 'arrow':
             mark = Mark.arrow(start, end, self.thickness, self.color)
         else:
             width = self.blur_radius if self.mode == 'blur' else self.thickness
@@ -336,6 +453,9 @@ class Canvas(QWidget):
         return self.marks + (mark,) if mark else self.marks
 
     def mouseDoubleClickEvent(self, event):
+        if self.hand:
+            self.mousePressEvent(event)
+            return
         if not self.overlay and event.button() == Qt.LeftButton and self.caption.isHidden():
             point = event.position().toPoint()
             i = self.hit(point)
@@ -429,6 +549,12 @@ class Canvas(QWidget):
             self.close()
             return
         point = event.position().toPoint()
+        if self.zoom > 1 and self.start is None and self.crop_drag is None and (
+                event.button() == Qt.MiddleButton or (self.hand and event.button() == Qt.LeftButton)):
+            self.pan_drag = point, self.view_offset, event.button()
+            self.hover = None
+            self.setCursor(Qt.ClosedHandCursor)
+            return
         if not self.overlay:
             self.finish_text()
         if self.mode == 'crop' and not self.overlay and event.button() == Qt.LeftButton:
@@ -450,13 +576,19 @@ class Canvas(QWidget):
             self.select_mark(self.hit(point))
             if self.active is not None:
                 menu = QMenu(self)
+                if self.active_mark.kind == 'pen':
+                    menu.addAction(tr('線を複製'), lambda: self.transform_stroke())
+                    menu.addAction(tr('線を拡大'), lambda: self.transform_stroke(1.25))
+                    menu.addAction(tr('線を縮小'), lambda: self.transform_stroke(.8))
+                    menu.addSeparator()
                 menu.addAction(tr('この注釈を削除'), self.delete_mark)
                 menu.aboutToHide.connect(menu.deleteLater)
                 menu.popup(event.globalPosition().toPoint())
             return
         if event.button() != Qt.LeftButton:
             return
-        self.moving = self.hit(point)
+        force_draw = self.mode == 'pen' and event.modifiers() & Qt.ShiftModifier
+        self.moving = None if force_draw else self.hit(point)
         self.select_mark(self.moving)
         if self.moving is not None:
             self.setCursor(Qt.ClosedHandCursor)
@@ -467,7 +599,7 @@ class Canvas(QWidget):
             self.commit(self.base, self.marks + (self.badge_at(point),))
             return
         elif self.mode == 'pen':
-            self.stroke = self.base.copy()
+            self.stroke = QPainterPath(self.pixel(point))
         self.start = self.end = point
         self.mouseMoveEvent(event)
 
@@ -477,14 +609,27 @@ class Canvas(QWidget):
 
     def wheelEvent(self, event):
         mode = self.active_mark.kind if self.active_mark else self.mode
-        if self.overlay or self.start is not None or mode in ('crop', 'spotlight'):
+        zooming = bool(event.modifiers() & Qt.ShiftModifier)
+        if (self.overlay or self.image.isNull() or self.start is not None or self.crop_drag is not None
+                or self.pan_drag or (not zooming and mode in ('crop', 'spotlight'))):
             event.ignore()
             return
         # High-resolution wheels and trackpads often send fractions of a notch.
         pixels, angle = event.pixelDelta().y(), event.angleDelta().y()
+        if zooming:
+            # Shift can turn a vertical scroll into a horizontal one on both OSes.
+            pixels = pixels or event.pixelDelta().x()
+            angle = angle or event.angleDelta().x()
         delta = angle if not pixels or abs(angle) >= 120 else pixels * 5
         if not delta:
             event.ignore()
+            return
+        if zooming:
+            self.reset_wheel()
+            self.zoom_at(event.position(), 1.25 ** max(-16, min(16, delta / 120)))
+            if self.zoom > 1 and self.caption.isHidden():
+                self.setFocus()
+            event.accept()
             return
         if delta * self.wheel_remainder < 0:
             self.wheel_remainder = 0
@@ -502,6 +647,14 @@ class Canvas(QWidget):
 
     def mouseMoveEvent(self, event):
         point = event.position().toPoint()
+        if self.pan_drag:
+            anchor, offset, _ = self.pan_drag
+            delta = point - anchor
+            fit = self.fitted()
+            self.move_view(offset + QPointF(delta.x()/fit.width(), delta.y()/fit.height()))
+            return
+        if self.hand:
+            return
         if self.crop_drag is not None:
             anchor, origin = self.crop_drag
             delta = point - anchor
@@ -525,15 +678,19 @@ class Canvas(QWidget):
             else:
                 self.setCursor(Qt.IBeamCursor if self.mode == 'text' else Qt.CrossCursor)
             return
-        if self.mode == 'pen':
-            with QPainter(self.stroke) as p:
-                p.setRenderHint(QPainter.Antialiasing)
-                p.setPen(QPen(self.color, self.thickness, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-                p.drawLine(self.pixel(self.end), self.pixel(point))
+        if self.moving is not None:
+            self.free_move = bool(event.modifiers() & Qt.AltModifier)
+        if self.mode == 'pen' and self.moving is None:
+            self.stroke.lineTo(self.pixel(point))
         self.end = point
         self.update()
 
     def mouseReleaseEvent(self, event):
+        if self.pan_drag and event.button() == self.pan_drag[2]:
+            self.mouseMoveEvent(event)
+            self.pan_drag = None
+            self.setCursor(Qt.OpenHandCursor if self.hand else Qt.CrossCursor)
+            return
         if self.crop_drag is not None and event.button() == Qt.LeftButton:
             self.mouseMoveEvent(event)
             self.crop_drag = None
@@ -541,11 +698,12 @@ class Canvas(QWidget):
         if self.start is None or event.button() != Qt.LeftButton:
             return
         self.mouseMoveEvent(event)
-        area = QRect(self.pixel(self.start), self.pixel(self.end)).normalized()
+        area = self.selection_rect(self.pixel(self.start), self.pixel(self.end))
         moving = self.moving is not None
         if moving or self.mode in DRAG_TOOLS:
             marks = self.preview()
         self.start = self.moving = None
+        self.snap_guides = []
         self.update()
         if moving or self.mode in DRAG_TOOLS:
             if moving:
@@ -559,11 +717,30 @@ class Canvas(QWidget):
                 self.selected.emit(self.image.copy(area), area)
             else:
                 self.cut(area)
-        elif self.mode == 'pen':
-            self.commit(self.stroke, self.marks)
-            self.stroke = None
+
+    def focusOutEvent(self, event):
+        if self.hand or self.pan_drag:
+            self.stop_pan()
+        super().focusOutEvent(event)
+
+    def keyReleaseEvent(self, event):
+        if self.hand and event.key() == Qt.Key_Space:
+            if not event.isAutoRepeat():
+                self.hand = False
+                if not self.pan_drag:
+                    self.stop_pan()
+            return
+        super().keyReleaseEvent(event)
 
     def keyPressEvent(self, event):
+        if (event.key() == Qt.Key_Space and self.zoom > 1 and self.start is None
+                and self.crop_drag is None and self.caption.isHidden()):
+            self.hand = True
+            self.hover = None
+            if not self.pan_drag:
+                self.setCursor(Qt.OpenHandCursor)
+            self.update()
+            return
         if not self.overlay and not self.caption.isHidden() and event.key() == Qt.Key_Escape:
             self.cancel_text()
             return

@@ -1,5 +1,9 @@
 # 第三者ソフトウェア
 
+配布版の撮影操作音「決定ボタンを押す35」は[効果音ラボの利用規約](https://soundeffect-lab.info/agreement/)に従い使用しています。音源はソース配布に含まれません。
+
+The packaged capture sound is used under the [Sound Effect Lab terms](https://soundeffect-lab.info/agreement/). The audio asset is excluded from source archives.
+
 NiceShot が使用する第三者ソフトウェアには、それぞれのライセンスが適用されます。[同梱の原文](assets/licenses/) とアプリの「設定 → ライセンス」を参照してください。
 
 ## Qt と Qt for Python

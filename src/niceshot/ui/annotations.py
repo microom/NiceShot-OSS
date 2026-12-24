@@ -4,8 +4,8 @@ from functools import lru_cache
 from math import hypot
 
 from PIL import Image, ImageFilter
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPainterPathStroker, QPen
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPainterPathStroker, QPen, QTransform
 
 
 def contrast(color):
@@ -103,6 +103,20 @@ class Mark:
         path.closeSubpath()
         return cls('arrow', path, color, width, endpoints=(QPointF(start), tip))
 
+    def bounds(self):
+        box = self.shape.boundingRect()
+        if self.kind == 'pen':
+            radius = self.size / 2
+            return box.adjusted(-radius, -radius, radius, radius)
+        return box
+
+    def scaled_stroke(self, factor):
+        center = self.shape.boundingRect().center()
+        transform = QTransform.fromTranslate(center.x(), center.y())
+        transform.scale(factor, factor)
+        transform.translate(-center.x(), -center.y())
+        return replace(self, shape=transform.map(self.shape))
+
     def moved(self, delta):
         offset = QPointF(delta)
         return replace(self, shape=self.shape.translated(offset),
@@ -118,7 +132,7 @@ class Mark:
             return replace(self, color=color)
         size = size or self.size
         box = self.shape.boundingRect()
-        if self.kind in ('rectangle', 'blur'):
+        if self.kind in ('rectangle', 'blur', 'pen'):
             return replace(self, size=size)
         if self.kind == 'arrow':
             return Mark.arrow(*self.endpoints, size, self.color)
@@ -128,7 +142,7 @@ class Mark:
 
     def fit(self, rect):
         box = self.shape.boundingRect()
-        pad = self.outline() / 2
+        pad = self.size / 2 if self.kind == 'pen' else self.outline() / 2
         x = max(pad, min(box.left(), rect.width() - box.width() - pad))
         y = max(pad, min(box.top(), rect.height() - box.height() - pad))
         return self.moved(QPointF(x, y) - box.topLeft())
@@ -141,6 +155,18 @@ class Mark:
             inner = box.adjusted(pad, pad, -pad, -pad)
             return (box.adjusted(-pad, -pad, pad, pad).contains(QPointF(point))
                     and (inner.isEmpty() or not inner.contains(QPointF(point))))
+        if self.kind == 'pen':
+            radius = self.size / 2 + tolerance
+            if not self.bounds().adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(QPointF(point)):
+                return False
+            if self.shape.isEmpty():
+                delta = self.shape.currentPosition() - QPointF(point)
+                return hypot(delta.x(), delta.y()) <= radius
+            stroke = QPainterPathStroker()
+            stroke.setCapStyle(Qt.RoundCap)
+            stroke.setJoinStyle(Qt.RoundJoin)
+            stroke.setWidth(2 * radius)
+            return stroke.createStroke(self.shape).contains(QPointF(point))
         if self.kind != 'arrow':
             return self.shape.boundingRect().adjusted(-2, -2, 2, 2).contains(QPointF(point))
         stroke = QPainterPathStroker()
@@ -178,6 +204,16 @@ class Mark:
         painter.restore()
 
     def draw(self, painter):
+        if self.kind == 'pen':
+            pen = QPen(self.color, self.size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            if self.shape.isEmpty():
+                painter.save()
+                painter.setPen(pen)
+                painter.drawPoint(self.shape.currentPosition())
+                painter.restore()
+            else:
+                painter.strokePath(self.shape, pen)
+            return
         ink = contrast(self.color)
         width = self.size if self.kind == 'rectangle' else 0
         rim = width + self.outline()
@@ -197,3 +233,44 @@ class Mark:
             painter.scale(scale, scale)
             painter.fillPath(text, ink)
             painter.restore()
+
+
+def snap_move(mark, others, image_rect, scale):
+    """Align a translated mark in image space, with distances measured on screen."""
+    box = mark.bounds()
+    nearby = 120 / scale
+    region = box.adjusted(-nearby, -nearby, nearby, nearby)
+    targets = [rect for rect in map(Mark.bounds, others) if region.intersects(rect)]
+    guides = []
+    for horizontal in (True, False):
+        def anchors(rect):
+            if horizontal:
+                return rect.left(), rect.center().x(), rect.right()
+            return rect.top(), rect.center().y(), rect.bottom()
+
+        best = None
+        source = anchors(box)
+        for target in targets:
+            dest = anchors(target)
+            # Match centers to centers, edges to either edge.
+            for i, j in ((1, 1), (0, 0), (2, 2), (0, 2), (2, 0)):
+                delta = dest[j] - source[i]
+                if abs(delta) * scale > 5:
+                    continue
+                rank = (abs(delta), i != j, (target.center() - box.center()).manhattanLength())
+                if best is None or rank < best[0]:
+                    best = rank, delta, dest[j], target
+        if best is None:
+            continue
+        _, delta, dest, target = best
+        offset = QPointF(delta, 0) if horizontal else QPointF(0, delta)
+        candidate = mark.moved(offset)
+        if candidate.fit(image_rect).bounds() != candidate.bounds():
+            continue
+        mark = candidate
+        extent = target.united(mark.bounds())
+        if horizontal:
+            guides.append(QLineF(dest, extent.top(), dest, extent.bottom()))
+        else:
+            guides.append(QLineF(extent.left(), dest, extent.right(), dest))
+    return mark, guides

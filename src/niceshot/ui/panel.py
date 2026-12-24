@@ -1,3 +1,4 @@
+import sys
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QSize, QTimer, Signal, QMimeData, QTemporaryDir, QUrl, QSignalBlocker
@@ -186,11 +187,62 @@ QLabel#saved { color: $success; font-size: 12px; }
 
 class HistoryList(QListWidget):
     drag_requested = Signal()
+    reordered = Signal(int, int)
 
     def __init__(self):
         super().__init__()
-        self.setDragDropMode(QAbstractItemView.DragOnly)
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        self.indicator = QWidget(self.viewport())
+        self.indicator.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.indicator.setStyleSheet('background: #2063df')
+        self.indicator.hide()
         self.setDefaultDropAction(Qt.CopyAction)
+
+    def dragEnterEvent(self, event):
+        if event.source() is self:
+            event.acceptProposedAction()
+        else:
+            event.ignore()  # Let the panel import external files.
+
+    def insertion(self, point):
+        item = self.itemAt(point)
+        if item is None:
+            return self.count()
+        return self.row(item) + int(point.y() > self.visualItemRect(item).center().y())
+
+    def dragMoveEvent(self, event):
+        if event.source() is not self or self.currentRow() < 0:
+            event.ignore()
+            return
+        point = event.position().toPoint()
+        bar = self.verticalScrollBar()
+        if point.y() < 20:
+            bar.setValue(bar.value() - 12)
+        elif point.y() > self.viewport().height() - 20:
+            bar.setValue(bar.value() + 12)
+        row = self.insertion(point)
+        if row < self.count():
+            y = self.visualItemRect(self.item(row)).top()
+        else:
+            y = self.visualItemRect(self.item(row - 1)).bottom()
+        self.indicator.setGeometry(0, max(0, y - 1), self.viewport().width(), 3)
+        self.indicator.raise_()
+        self.indicator.show()
+        event.acceptProposedAction()
+
+    def dragLeaveEvent(self, event):
+        self.indicator.hide()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event):
+        self.indicator.hide()
+        if event.source() is not self or self.currentRow() < 0:
+            event.ignore()
+            return
+        source = self.currentRow()
+        slot = self.insertion(event.position().toPoint())
+        event.acceptProposedAction()
+        self.reordered.emit(source, slot - int(slot > source))
 
     def startDrag(self, supported_actions):
         if self.currentRow() >= 0:
@@ -212,6 +264,8 @@ class Panel(QWidget):
     def __init__(self, settings=None):
         super().__init__()
         self.settings = settings
+        self.copied_mark = None
+        QApplication.clipboard().dataChanged.connect(self.clear_mark_copy)
         self.setWindowTitle('NiceShot')
         self.setAcceptDrops(True)
         self.resize(1040, 670)
@@ -251,7 +305,7 @@ class Panel(QWidget):
             button = QPushButton(symbol(name), '')
             button.setIconSize(QSize(18, 18))
             button.clicked.connect(lambda checked=False, s=signal: self.output(s))
-            QShortcut(shortcut, self, activated=button.click)
+            QShortcut(shortcut, self, activated=self.copy_shortcut if name == 'copy' else button.click)
             bar.addWidget(button)
             self.actions.append(button)
         self.batch_button = QPushButton()
@@ -357,6 +411,10 @@ class Panel(QWidget):
         self.items.currentRowChanged.connect(self.select)
         self.items.itemClicked.connect(lambda item: self.canvas.select_mark(None))
         left.addWidget(self.items)
+        self.reset_order = QPushButton()
+        self.reset_order.setFixedHeight(34)
+        self.reset_order.hide()
+        left.addWidget(self.reset_order)
         self.restore_deleted = QPushButton(symbol('undo'), '')
         self.restore_deleted.setFixedHeight(34)
         self.restore_deleted.clicked.connect(self.restore_image.emit)
@@ -497,6 +555,13 @@ class Panel(QWidget):
             button.hide()
             footer.addWidget(button)
         self.canvas.crop_changed.connect(self.crop_feedback)
+        self.fit = QPushButton()
+        self.fit.setFixedHeight(26)
+        self.fit.setCursor(Qt.PointingHandCursor)
+        self.fit.clicked.connect(self.canvas.reset_zoom)
+        self.canvas.zoom_changed.connect(self.update_zoom)
+        QShortcut(QKeySequence('Ctrl+0'), self, activated=self.canvas.reset_zoom)
+        footer.addWidget(self.fit)
         self.meta = QLabel()
         self.meta.setObjectName('meta')
         self.meta.setMinimumHeight(26)  # Keep the image stationary when crop controls appear.
@@ -522,6 +587,7 @@ class Panel(QWidget):
             self.interval.setItemText(i, tr('{seconds} 秒ごと', seconds=seconds) if seconds else tr('手動'))
         self.interval_label.setText(tr('撮影間隔'))
         self.history_label.setText(tr('履歴'))
+        self.reset_order.setText(tr('撮影順に戻す'))
         self.limit_button.setText(tr('履歴の枚数…'))
         self.canvas.caption.setAccessibleName(tr('画像上の文字'))
         self.new.setText(tr(' 新規撮影'))
@@ -535,7 +601,7 @@ class Panel(QWidget):
         self.actions[1].setToolTip(tr('名前を付けて保存…'))
         self.actions[1].setAccessibleName(tr('保存'))
         self.batch_button.setText(tr('全て保存'))
-        self.batch_button.setToolTip(tr('履歴の全画像を古い順に連番で保存…'))
+        self.batch_button.setToolTip(tr('履歴の番号順に全画像を保存…'))
         self.export_menu.setAccessibleName(tr('全て保存のオプション'))
         self.export_menu.setToolTip(tr('アニメGIFに保存…'))
         self.gif_action.setText(tr('アニメGIFに保存…'))
@@ -554,6 +620,8 @@ class Panel(QWidget):
         self.slider.setAccessibleName(tr('サイズ'))
         self.forward.setToolTip(tr('やり直す'))
         self.forward.setAccessibleName(tr('やり直す'))
+        self.update_zoom()
+        self.meta.setToolTip(tr('Shift＋ホイールで表示を拡大・縮小'))
         self.reset.setToolTip(tr('元画像に戻す'))
         self.reset.setAccessibleName(tr('元画像に戻す'))
         self.font_box.setAccessibleName(tr('フォント'))
@@ -596,9 +664,31 @@ class Panel(QWidget):
         for button in self.items.findChildren(QPushButton):
             button.setIcon(self.duplicate_icon)
 
+    def clear_mark_copy(self):
+        self.copied_mark = None
+
+    def copy_shortcut(self):
+        if isinstance(QApplication.focusWidget(), (QLineEdit, QSpinBox)):
+            return
+        if self.canvas.active_mark is None:
+            self.actions[0].click()
+        elif self.canvas.start is None:
+            # Marks are immutable. Keep this snapshot local until the clipboard changes.
+            self.copied_mark = self.canvas.active_mark
+            self.show_feedback(tr('注釈をコピーしました'))
+
     def paste_shortcut(self):
-        if not isinstance(QApplication.focusWidget(), (QLineEdit, QSpinBox)):
+        if isinstance(QApplication.focusWidget(), (QLineEdit, QSpinBox)):
+            return
+        if self.copied_mark is None:
             self.paste.click()
+        elif self.current is not None and self.canvas.start is None:
+            mark = self.copied_mark
+            if self.canvas.mode != mark.kind:
+                next(button for button in self.modes.buttons() if button.name == mark.kind).click()
+            self.canvas.paste_mark(mark)
+            self.copied_mark = self.canvas.active_mark
+            self.canvas.setFocus()
 
     def drag_current(self):
         if self.current is None:
@@ -618,7 +708,7 @@ class Panel(QWidget):
         preview = self.thumbnail(image).pixmap(144, 96)
         drag.setPixmap(preview)
         drag.setHotSpot(preview.rect().center())
-        if drag.exec(Qt.CopyAction) == Qt.CopyAction:
+        if drag.exec(Qt.CopyAction) == Qt.CopyAction and drag.target() not in (self.items, self.items.viewport()):
             # Some targets read the file asynchronously after accepting the drop.
             QTimer.singleShot(10 * 60 * 1000, lambda: folder.remove())
         else:
@@ -724,6 +814,13 @@ class Panel(QWidget):
         self.saved.hide()
         self.hint.setVisible(self.current is not None)
 
+    def update_zoom(self):
+        zoom = self.canvas.zoom
+        self.fit.setVisible(zoom > 1)
+        self.fit.setText(tr('{factor}×  フィット', factor=f'{zoom:.2f}'.rstrip('0').rstrip('.')))
+        self.fit.setToolTip(tr('画面に合わせる（{key}）・スペース＋ドラッグで移動',
+                               key=QKeySequence('Ctrl+0').toString(QKeySequence.NativeText)))
+
     def crop_feedback(self):
         area = self.canvas.crop_area
         pending = area is not None
@@ -753,6 +850,8 @@ class Panel(QWidget):
         self.canvas.select_mark(None)
         self.canvas.reset_wheel()
         self.canvas.mode = mode
+        if self.canvas.zoom > 1:
+            self.canvas.setFocus()
         self.canvas.setCursor(Qt.IBeamCursor if mode == 'text' else Qt.CrossCursor)
         self.sync_tools()
 
@@ -768,7 +867,7 @@ class Panel(QWidget):
                 self.bold.setChecked(style['bold'])
                 self.outlined.setChecked(style['outlined'])
         self.update_color()
-        self.hint.setText({'crop': tr('辺・角をつかんで微調整\u3000画像の内側をドラッグで切り抜き'), 'pen': tr('ドラッグで描画'),
+        self.hint.setText({'crop': tr('辺・角をつかんで微調整\u3000画像の内側をドラッグで切り抜き'), 'pen': tr('線をドラッグで移動・Shift＋ドラッグで重ね描き'),
                            'text': tr('クリックで入力・Enter で確定・ドラッグで移動'),
                            'arrow': tr('始点から先端までドラッグ・矢印をつかんで移動'),
                            'rectangle': tr('ドラッグで矩形を描画・枠をつかんで移動'),
@@ -786,6 +885,9 @@ class Panel(QWidget):
             self.swatch.hide()
             if mark:
                 self.hint.setText(tr('ドラッグで移動・ホイールで強さを調整・Del で削除'))
+        if mark:
+            key = 'Option' if sys.platform == 'darwin' else 'Alt'
+            self.hint.setText(self.hint.text() + tr('・{key} で吸着解除', key=key))
         label = tr('ぼかしの強さ') if mode == 'blur' else tr('サイズ')
         for control in (self.slider, self.size_box):
             control.setAccessibleName(label)
@@ -967,9 +1069,9 @@ class Panel(QWidget):
         self.items.blockSignals(True)
         self.items.clear()
         for i, (stamp, image) in enumerate(history):
-            item = QListWidgetItem(self.thumbnail(self.result(image)), (tr('最新\n') if i == 0 else '') + stamp)
+            item = QListWidgetItem(self.thumbnail(self.result(image)), f'#{len(history)-i:02d}\n{stamp}')
             item.setSizeHint(QSize(146, 70))
-            item.setToolTip(tr('ドラッグしてデスクトップや他のアプリにPNGをコピー'))
+            item.setToolTip(tr('ドラッグで並べ替え・番号順に保存・外へドラッグでPNGをコピー'))
             self.items.addItem(item)
             controls = QWidget()
             layout = QHBoxLayout(controls)
@@ -1005,6 +1107,9 @@ class Panel(QWidget):
         self.hint.setVisible(row >= 0)
         self.canvas.reset_wheel()
         self.canvas.start = self.canvas.moving = None
+        selected = self.history[row][1] if row >= 0 else None
+        if selected is not self.current:
+            self.canvas.reset_zoom()
         self.canvas.select_mark(None)
         if row < 0:
             self.current = None
@@ -1016,7 +1121,7 @@ class Panel(QWidget):
             self.meta.clear()
             self.update_empty_text()
             return
-        self.current = self.history[row][1]
+        self.current = selected
         self.sync_tools()
         c = self.canvas
         c.image, (c.base, c.marks), c.undo_stack, c.redo_stack = self.drafts.get(
