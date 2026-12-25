@@ -22,22 +22,52 @@ class ScreenClipTests(unittest.TestCase):
         import niceshot.main
         with patch.object(sys, 'platform', 'win32'), patch.object(screenclip, 'ClipEvent') as factory, \
                 patch.object(niceshot.main, 'main') as main:
-            event = factory.return_value
+            event, editor = Mock(), Mock()
+            factory.side_effect = lambda name=None: editor if name == screenclip.OPEN_EVENT else event
             event.existing = False
             with patch.object(sys, 'argv', ['NiceShot', '--screenclip', 'ms-screenclip://?source=HotKey']):
                 run()
                 self.assertEqual(sys.argv, ['NiceShot'])
             event.trigger.assert_called_once()
-            main.assert_called_once_with(event, capture_requested=True)
+            main.assert_called_once_with(event, open_event=editor, capture_requested=True)
             event.existing = True
             with patch.object(sys, 'argv', ['NiceShot', 'ms-screenclip:']):
                 run()
             self.assertEqual(event.trigger.call_count, 2)
+            editor.trigger.assert_not_called()
+            editor.close.assert_called_once()
             event.close.assert_called_once()
             main.assert_called_once()
             with patch.object(sys, 'argv', ['NiceShot', '--screenclip', 'ms-screenclip://capture/video']):
                 run()
-            self.assertEqual(factory.call_count, 2)
+            self.assertEqual(factory.call_count, 4)
+
+    def test_manual_launch_forwards_only_to_editor(self):
+        with patch.object(sys, 'platform', 'win32'), patch.object(sys, 'argv', ['NiceShot']), \
+                patch.object(screenclip, 'ClipEvent') as factory, patch('niceshot.main.main') as main:
+            event, editor = Mock(existing=False), Mock()
+            factory.side_effect = lambda name=None: editor if name == screenclip.OPEN_EVENT else event
+            run()
+            main.assert_called_once_with(event, open_event=editor, capture_requested=False)
+            editor.trigger.assert_not_called()
+            event.existing = True
+            run()
+            editor.trigger.assert_called_once()
+            event.trigger.assert_not_called()
+            editor.close.assert_called_once()
+            event.close.assert_called_once()
+            main.assert_called_once()
+
+    def test_launch_visibility(self):
+        from niceshot import main
+        for args, capture, visible in [([], False, True), (['--startup'], False, False),
+                                       ([], True, False), (['--smoke-test'], False, False)]:
+            with self.subTest(args=args, capture=capture), patch.object(sys, 'argv', ['NiceShot', *args]), \
+                    patch.object(main, 'QApplication'), patch.object(main, 'NiceShot') as service, \
+                    patch.object(main, 'MAC', False), patch.object(main, 'icon'), \
+                    patch.object(main, 'set_language'), patch.object(main, 'QSettings'), patch('sys.exit'):
+                main.main(capture_requested=capture)
+                self.assertEqual(service.return_value.reopen.called, visible)
 
     @unittest.skipUnless(sys.platform == 'win32', 'Requires Windows events')
     def test_event_before_and_after_listener_starts(self):
@@ -97,13 +127,16 @@ class ScreenClipTests(unittest.TestCase):
     def test_startup_does_not_capture(self):
         with patch.object(sys, 'platform', 'win32'), patch.object(sys, 'argv', ['NiceShot', '--startup']), \
                 patch.object(screenclip, 'ClipEvent') as factory, patch('niceshot.main.main') as main:
-            event = factory.return_value
+            event, editor = Mock(), Mock()
+            factory.side_effect = lambda name=None: editor if name == screenclip.OPEN_EVENT else event
             event.existing = False
             run()
-            main.assert_called_once_with(event, capture_requested=False)
+            main.assert_called_once_with(event, open_event=editor, capture_requested=False)
             self.assertIn('--startup', sys.argv)
             event.existing = True
             run()
             event.trigger.assert_not_called()
+            editor.trigger.assert_not_called()
+            editor.close.assert_called_once()
             event.close.assert_called_once()
             main.assert_called_once()

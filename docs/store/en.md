@@ -2,7 +2,7 @@
 
 **Microsoft Store and Portable** · [日本語](ja.md) / English
 
-NiceShot is licensed under the [GNU General Public License, version 3 only](https://github.com/microom/NiceShot-OSS/blob/v1.0.1/LICENSE) (GPL-3.0-only). The same license applies when you get NiceShot through the Microsoft Store.
+NiceShot is licensed under the [GNU General Public License, version 3 only](https://github.com/microom/NiceShot-OSS/blob/v1.0.2/LICENSE) (GPL-3.0-only). The same license applies when you get NiceShot through the Microsoft Store.
 
 ## Can I use my screenshots commercially?
 
@@ -13,6 +13,16 @@ Yes. Taking or editing a screenshot with NiceShot does not by itself put the ima
 You may use NiceShot for personal or commercial purposes. You may copy, modify and redistribute it under GPLv3. If you distribute a modified version, identify your changes and their dates and distribute the modified work under GPLv3. If you distribute executables, provide the corresponding source as required by GPLv3.
 
 ## Get the source for your version
+
+### Store 1.0.2.0
+
+The capture sound is subject to the [Sound Effect Lab terms](https://soundeffect-lab.info/agreement/). The sound file is excluded from the GPLv3 license and the source downloads. Builds without the optional file use the system sound.
+
+Find your version in **Settings → About**. These downloads are available at no additional cost.
+
+- [NiceShot source and build scripts (ZIP)](https://github.com/microom/NiceShot-OSS/releases/download/v1.0.2/NiceShot-1.0.2-source.zip)
+- [Corresponding sources for Qt, PySide6, Shiboken6 and related components (ZIP)](https://github.com/microom/NiceShot-OSS/releases/download/v1.0.2/NiceShot-Qt-6.8.3-sources.zip)
+- [Build and library replacement instructions](https://github.com/microom/NiceShot-OSS/blob/v1.0.2/BUILD.md) · [Third-party software](https://github.com/microom/NiceShot-OSS/blob/v1.0.2/THIRD_PARTY.md)
 
 ### Store 1.0.1.0
 
@@ -55,12 +65,12 @@ Follow the [build and library replacement instructions](https://github.com/micro
 
 ## Third-party software
 
-- **Qt, PySide6 and Shiboken6** are used under [LGPLv3](https://github.com/microom/NiceShot-OSS/blob/v1.0.1/assets/licenses/LGPL-3.0-only.txt). You may modify and replace these libraries and reverse engineer the application to debug those modifications.
-- **Python, Pillow and other components** retain their respective licenses. See [third-party software and sources](https://github.com/microom/NiceShot-OSS/blob/v1.0.1/THIRD_PARTY.md) and **Settings → Licenses** in the app.
+- **Qt, PySide6 and Shiboken6** are used under [LGPLv3](https://github.com/microom/NiceShot-OSS/blob/v1.0.2/assets/licenses/LGPL-3.0-only.txt). You may modify and replace these libraries and reverse engineer the application to debug those modifications.
+- **Python, Pillow and other components** retain their respective licenses. See [third-party software and sources](https://github.com/microom/NiceShot-OSS/blob/v1.0.2/THIRD_PARTY.md) and **Settings → Licenses** in the app.
 
 ## Microsoft Visual C++ runtime
 
-For **Store 1.0.1.0, 1.0.0.0 and 0.3.0.0**, the Microsoft Store provides Desktop VCLibs as a separate framework package.
+For **Store 1.0.2.0, 1.0.1.0, 1.0.0.0 and 0.3.0.0**, the Microsoft Store provides Desktop VCLibs as a separate framework package.
 
 The **bundled VC 14.44 test builds** include the following Microsoft files (x64, 14.44.35211.0) for running NiceShot.
 

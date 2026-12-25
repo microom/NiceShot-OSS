@@ -1,5 +1,17 @@
 # 変更履歴
 
+## 1.0.2
+
+### 日本語
+
+- Microsoft Store やスタートメニューから NiceShot を開くと、毎回編集画面を表示します。常駐中は、履歴を保ったまま開いている画面を前面に戻します。
+- Windows へのサインイン時の自動起動を有効にした場合は、通知領域で起動します。Win + Shift + S に NiceShot を割り当てている場合は、直接範囲選択を開始します。
+
+### English
+
+- Opening NiceShot from the Microsoft Store or Start menu now shows the editor every time. If NiceShot is already running, it brings your window back without clearing your history.
+- Automatic startup at Windows sign-in stays in the system tray. If you assigned Win + Shift + S to NiceShot, it still opens region capture directly.
+
 ## 1.0.1
 
 ### Windows

@@ -4,7 +4,7 @@
 
 NiceShot は Windows と macOS で使えるスクリーンショットツールです。撮った画像はそのままチャットや資料に貼り付けられます。手順を説明したいときは、履歴を開いて矢印や番号を加え、もう一度コピーできます。
 
-[**1.0.1 のソースを入手 / Download source**](https://github.com/microom/NiceShot-OSS/releases/tag/v1.0.1) · [変更履歴 / Changes](CHANGELOG.md) · [以前のバージョン / All releases](https://github.com/microom/NiceShot-OSS/releases)
+[**1.0.2 のソースを入手 / Download source**](https://github.com/microom/NiceShot-OSS/releases/tag/v1.0.2) · [変更履歴 / Changes](CHANGELOG.md) · [以前のバージョン / All releases](https://github.com/microom/NiceShot-OSS/releases)
 
 Capture a screen, window or region, then paste it directly into a chat or document. Open history to add arrows, numbered steps or text. On Windows, press **Ctrl + Alt + 4** to capture a region and **Ctrl + Alt + 5** to open history.
 
@@ -14,7 +14,7 @@ Capture a screen, window or region, then paste it directly into a chat or docume
 
 ## 最初の1枚
 
-1. NiceShot を起動します。Windows では通知領域、macOS ではメニューバーにアイコンが表示されます。初回起動時は編集画面も開きます。
+1. NiceShot を起動します。Windows では通知領域、macOS ではメニューバーにアイコンが表示されます。手動で起動すると、常駐中でも編集画面が開きます。
 2. Windows では **Ctrl + Alt + 4**、macOS では **Control + Option + 4** を押します。
 3. 撮りたい画面にマウスを移動し、範囲をドラッグします。マウスを離すと画像がクリップボードに入ります。Esc または右クリックで取り消せます。
 4. 貼り付け先で **Ctrl + V** または **⌘ + V** を押します。

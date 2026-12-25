@@ -185,19 +185,52 @@ class SettingsTests(unittest.TestCase):
         service.notifications = False
         return service
 
-    def test_first_launch_opens_editor_once(self):
+    def test_manual_reopen_with_existing_preferences(self):
+        self.settings.setValue('startup/initialized', True)
         service = self.capture_service()
-        service.show_on_first_launch()
+        service.reopen()
         self.assertTrue(service.panel.isVisible())
         service.panel.close()
-        service.show_on_first_launch()
-        self.assertFalse(service.panel.isVisible())
+        service.reopen_requested.emit()
+        app.processEvents()
+        self.assertTrue(service.panel.isVisible())
+        service.panel.showMinimized()
+        with patch.object(service.panel, 'refresh') as refresh:
+            service.reopen()
+            self.assertFalse(service.panel.isMinimized())
+            refresh.assert_not_called()
 
-    def test_upgrade_keeps_tray_startup(self):
-        self.settings.setValue('notifications', False)
+    def test_reopen_keeps_selected_history_item(self):
         service = self.capture_service()
-        service.show_on_first_launch()
+        image = QImage(12, 8, QImage.Format_ARGB32)
+        with patch.object(QApplication, 'clipboard'), patch('niceshot.main.play_capture_sound'):
+            for color in (Qt.red, Qt.green):
+                image.fill(color)
+                service.copy(image.copy())
+        service.reopen()
+        service.panel.items.setCurrentRow(1)
+        selected = service.panel.current
+        self.assertIsNotNone(selected)
+        service.panel.close()
+        service.reopen()
+        self.assertEqual(len(service.history), 2)
+        self.assertEqual(service.panel.items.currentRow(), 1)
+        self.assertIs(service.panel.current, selected)
+
+    def test_reopen_preserves_modal_and_capture(self):
+        service = self.capture_service()
+        with patch.object(QApplication, 'activeModalWidget', return_value=self.dialog), \
+                patch.object(service, 'bring_forward') as activate:
+            service.reopen()
+            activate.assert_called_once_with(self.dialog)
+        service.pending = True
+        service.reopen()
         self.assertFalse(service.panel.isVisible())
+        service.pending = False
+        service.region = (None,)
+        service.reopen()
+        self.assertFalse(service.panel.isVisible())
+        service.region = None
 
     def test_capture_sound_is_independent_of_notifications(self):
         service = self.capture_service()

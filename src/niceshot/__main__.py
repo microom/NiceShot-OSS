@@ -25,12 +25,13 @@ def check_runtime():
 
 
 def run():
-    event = None
+    event = open_event = None
+    manual = not sys.argv[1:]
     args = []
     if sys.platform == 'win32' and sys.argv[1:] == ['--check-runtime']:
         sys.exit(check_runtime())
     if sys.platform == 'win32' and sys.argv[1:] != ['--smoke-test']:
-        from niceshot.platform.screenclip import ClipEvent, is_clip_request
+        from niceshot.platform.screenclip import OPEN_EVENT, ClipEvent, is_clip_request
         args = sys.argv[1:]
         if args == ['--startup']:
             args = []
@@ -40,15 +41,21 @@ def run():
             if not is_clip_request(args):
                 return
             del sys.argv[1:]
+        # Create the editor channel before claiming the single-instance event.
+        # A second launch during initialization can then queue a request.
+        open_event = ClipEvent(OPEN_EVENT)
         event = ClipEvent()
         if args:
             event.trigger()
         if event.existing:
+            if manual:
+                open_event.trigger()
+            open_event.close()
             event.close()
             return
 
     from niceshot.main import main
-    main(event, capture_requested=bool(args))
+    main(event, open_event=open_event, capture_requested=bool(args))
 
 if __name__ == '__main__':
     run()

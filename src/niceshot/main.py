@@ -26,6 +26,7 @@ def icon(name='NiceShot'):
 
 class NiceShot(QObject):
     requested = Signal(int)
+    reopen_requested = Signal()
 
     def __init__(self, app):
         super().__init__()
@@ -86,6 +87,7 @@ class NiceShot(QObject):
                                          if self.tray.geometry().isValid() else QCursor.pos()))
         self.tray.activated.connect(self.activate)
         self.requested.connect(self.dispatch, Qt.QueuedConnection)
+        self.reopen_requested.connect(self.reopen, Qt.QueuedConnection)
         self.keys = Hotkeys(app, self.requested.emit)
         if '--smoke-test' not in sys.argv:
             self.keys.update_extras(preferences(self.settings))
@@ -102,7 +104,7 @@ class NiceShot(QObject):
     def install_reopen(self):
         # Qt installs its own Apple event handlers during application startup.
         from niceshot.platform.native import install_reopen_handler
-        self.reopen_handler = install_reopen_handler(lambda: self.requested.emit(3))
+        self.reopen_handler = install_reopen_handler(self.reopen_requested.emit)
 
     def open_settings(self):
         if self.pending or self.overlay or QApplication.activeModalWidget():
@@ -154,29 +156,41 @@ class NiceShot(QObject):
             visible = self.restore_panel or self.panel.isVisible()
             set_switcher_visible(visible)
 
-    def show_on_first_launch(self):
-        # Older installations have preferences but no startup marker.
-        if self.settings.allKeys():
+    def reopen(self):
+        # Reopening an app must not interrupt capture or reset the active edit.
+        if self.pending or self.overlay or self.region or self.window_target:
             return
-        self.show_panel()
-        if self.panel.isVisible():
-            self.settings.setValue('startup/initialized', True)
+        modal = QApplication.activeModalWidget()
+        if modal:
+            self.bring_forward(modal)
+        elif self.panel.isVisible():
+            self.bring_forward(self.panel)
+        else:
+            self.show_panel(keep_selection=True)
 
-    def show_panel(self):
+    def show_panel(self, *, keep_selection=False):
         if self.pending or self.overlay:
             return
         self.stop_series()
         self.notice.hide()
         if MAC:
             set_switcher_visible(True)
-        self.panel.refresh(self.history, self.limit)
-        if self.panel.isMinimized():
-            self.panel.showNormal()
-        self.panel.show()
+        row = 0
+        if keep_selection and self.panel.current is not None:
+            row = next((i for i, (_, image) in enumerate(self.history)
+                        if image is self.panel.current), 0)
+        self.panel.refresh(self.history, self.limit, row)
+        self.bring_forward(self.panel)
+
+    @staticmethod
+    def bring_forward(window):
+        if window.isMinimized():
+            window.showNormal()
+        window.show()
         if QApplication.platformName() == 'windows':
-            ensure_window_visible(self.panel)
-        self.panel.raise_()
-        self.panel.activateWindow()
+            ensure_window_visible(window)
+        window.raise_()
+        window.activateWindow()
 
     def open_latest(self):
         if self.history:
@@ -669,7 +683,7 @@ class NiceShot(QObject):
             self.panel.show_saved(destination)
 
 
-def main(clip_event=None, *, capture_requested=False):
+def main(clip_event=None, *, open_event=None, capture_requested=False):
     app = QApplication(sys.argv)
     app.setApplicationName('NiceShot')
     app.setWindowIcon(icon())
@@ -678,8 +692,10 @@ def main(clip_event=None, *, capture_requested=False):
     service = NiceShot(app)
     if clip_event:
         clip_event.listen(app, lambda: service.requested.emit(0))
+    if open_event:
+        open_event.listen(app, service.reopen_requested.emit)
     if MAC:
         QTimer.singleShot(0, service.install_reopen)
     if not capture_requested and not {'--startup', '--smoke-test'}.intersection(sys.argv):
-        service.show_on_first_launch()
+        service.reopen()
     sys.exit(app.exec())

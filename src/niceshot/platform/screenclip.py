@@ -7,6 +7,7 @@ from threading import Thread
 from niceshot.i18n import tr
 
 EVENT = r'Local\imoan.soft.NiceShot.ScreenClip.1'
+OPEN_EVENT = r'Local\imoan.soft.NiceShot.OpenEditor.1'
 NAME = 'NiceShot.ScreenClip'
 PROGID = NAME + '.1'
 CAPS = r'Software\imoan soft\NiceShot\ScreenClip\Capabilities'
