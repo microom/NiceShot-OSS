@@ -11,6 +11,7 @@ from niceshot.notices import notices
 from niceshot.platform.native import MAC
 from niceshot.platform.package import current_package
 from niceshot.ui.shortcuts import ShortcutPane
+from niceshot.video.backend import available as video_available
 from niceshot.ui.controls import apply_style
 
 
@@ -134,6 +135,24 @@ class SettingsDialog(QDialog):
         self.show_after_capture.setChecked(self.settings.value('showAfterCapture', False, type=bool))
         layout.addWidget(self.show_after_capture)
         layout.addWidget(QLabel(tr('撮影した画像は自動でクリップボードにコピーされます。'), objectName='note'))
+        self.cursor_video = None
+        if video_available():
+            layout.addSpacing(12)
+            layout.addWidget(QLabel(tr('録画'), objectName='heading'))
+            self.cursor_video = QCheckBox(tr('録画にマウスカーソルを含める'))
+            self.cursor_video.setChecked(self.settings.value('video/cursor', True, type=bool))
+            video_row = QHBoxLayout()
+            video_row.addWidget(self.cursor_video)
+            video_row.addStretch()
+            video_row.addWidget(QLabel(tr('フレームレート')))
+            self.video_fps = QComboBox()
+            self.video_fps.setAccessibleName(tr('フレームレート'))
+            self.video_fps.setToolTip(tr('録画時の上限です。実際の速度は録画範囲とPCの負荷によって変わります。'))
+            for fps in (30, 60):
+                self.video_fps.addItem(f'{fps} fps', fps)
+            self.video_fps.setCurrentIndex(int(str(self.settings.value('video/fps', 30)) == '60'))
+            video_row.addWidget(self.video_fps)
+            layout.addLayout(video_row)
         layout.addSpacing(12)
         layout.addWidget(QLabel(tr('履歴'), objectName='heading'))
         row = QHBoxLayout()
@@ -240,6 +259,9 @@ class SettingsDialog(QDialog):
                 self.tabs.setCurrentIndex(0)
                 return
         self.settings.setValue('appearance', self.appearance.currentData())
+        if self.cursor_video:
+            self.settings.setValue('video/cursor', self.cursor_video.isChecked())
+            self.settings.setValue('video/fps', self.video_fps.currentData())
         self.settings.setValue('language', self.language.currentData())
         self.settings.setValue('captureSound', self.sound.isChecked())
         self.settings.setValue('showAfterCapture', self.show_after_capture.isChecked())

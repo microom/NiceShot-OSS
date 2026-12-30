@@ -1,5 +1,6 @@
 """Play a bundled capture cue without extracting audio to disk."""
 import sys
+from pathlib import Path
 from threading import Lock, Thread
 
 from PySide6.QtWidgets import QApplication
@@ -8,6 +9,11 @@ try:
     from _niceshot_audio import WAV
 except ImportError:
     WAV = b''
+    if not getattr(sys, 'frozen', False):
+        try:
+            WAV = (Path(__file__).resolve().parents[3] / 'assets/sounds/capture.wav').read_bytes()
+        except OSError:
+            pass  # Source distributions can use the system sound.
 
 _playing = Lock()
 _mac_sound = None

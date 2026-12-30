@@ -61,6 +61,8 @@ $crt = 'C:\path\to\x64\Microsoft.VC143.CRT'
 
 ## macOS
 
+Recording is disabled when VIDEO_ENABLED is False in src/niceshot/__init__.py. When enabled, recording uses Media Foundation on Windows 10 (build 19041 or later) and ScreenCaptureKit and AVFoundation on macOS 15 or later. On macOS 15+, the build uses xcrun swiftc with the macOS 15 SDK or newer to compile Movie.swift. Allow screen recording in System Settings before testing. No FFmpeg installation is required.
+
 Python 3.12 とアドホック署名を使う例です。
 
 ```sh

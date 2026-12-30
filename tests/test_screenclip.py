@@ -8,6 +8,11 @@ from niceshot.platform import screenclip
 from niceshot.__main__ import run
 
 
+def channels(event, editor, record):
+    events = {None: event, screenclip.OPEN_EVENT: editor, screenclip.RECORD_EVENT: record}
+    return lambda name=None: events[name]
+
+
 class ScreenClipTests(unittest.TestCase):
     def test_only_interactive_legacy_requests(self):
         for uri in ('ms-screenclip:', 'ms-screenclip://', 'ms-screenclip://?source=HotKey',
@@ -18,18 +23,59 @@ class ScreenClipTests(unittest.TestCase):
                      ['ms-screenclip://discover'], ['https://example.org']):
             self.assertFalse(screenclip.is_clip_request(args))
 
+    def test_recording_only_accepts_interactive_shortcuts(self):
+        for query in ('source=ScreenRecorderHotKey&type=recording', 'source=ScreenRecorderHotKey',
+                      'source=HotKey&type=recording'):
+            args = ['ms-screenclip://?' + query]
+            self.assertTrue(screenclip.is_record_request(args))
+            self.assertFalse(screenclip.is_clip_request(args))
+            self.assertFalse(screenclip.is_record_request(args + ['--startup']))
+            self.assertFalse(screenclip.is_record_request([args[0] + '&redirect-uri=custom:']))
+        for uri in ('ms-screenclip://?source=HotKey', 'ms-screenclip://capture/video',
+                    'ms-screenclip://?source=HotKey&type=textExtractor'):
+            self.assertFalse(screenclip.is_record_request([uri]))
+
+    @patch('niceshot.VIDEO_ENABLED', False)
+    def test_stills_only_ignores_recording_uri(self):
+        with patch.object(sys, 'platform', 'win32'), patch.object(screenclip, 'ClipEvent') as factory, \
+                patch('niceshot.main.main') as main, patch.object(sys, 'argv', [
+                    'NiceShot', '--screenclip', 'ms-screenclip://?source=ScreenRecorderHotKey&type=recording']):
+            run()
+            factory.assert_not_called()
+            main.assert_not_called()
+
+    @patch('niceshot.VIDEO_ENABLED', True)
+    def test_recording_launch_and_forwarding(self):
+        uri = 'ms-screenclip://?source=ScreenRecorderHotKey&type=recording'
+        with patch.object(sys, 'platform', 'win32'), patch.object(screenclip, 'ClipEvent') as factory, \
+                patch('niceshot.main.main') as main:
+            event, editor, record = Mock(existing=False), Mock(), Mock()
+            factory.side_effect = channels(event, editor, record)
+            with patch.object(sys, 'argv', ['NiceShot', uri]):
+                run()
+            main.assert_called_once_with(event, open_event=editor, record_event=record, capture_requested=True)
+            event.existing = True
+            with patch.object(sys, 'argv', ['NiceShot', '--screenclip', uri]):
+                run()
+            self.assertEqual(record.trigger.call_count, 2)
+            record.close.assert_called_once()
+            editor.trigger.assert_not_called()
+            event.trigger.assert_not_called()
+            main.assert_called_once()
+
     def test_activation_and_forwarding(self):
         import niceshot.main
         with patch.object(sys, 'platform', 'win32'), patch.object(screenclip, 'ClipEvent') as factory, \
                 patch.object(niceshot.main, 'main') as main:
             event, editor = Mock(), Mock()
-            factory.side_effect = lambda name=None: editor if name == screenclip.OPEN_EVENT else event
+            record = Mock()
+            factory.side_effect = channels(event, editor, record)
             event.existing = False
             with patch.object(sys, 'argv', ['NiceShot', '--screenclip', 'ms-screenclip://?source=HotKey']):
                 run()
                 self.assertEqual(sys.argv, ['NiceShot'])
             event.trigger.assert_called_once()
-            main.assert_called_once_with(event, open_event=editor, capture_requested=True)
+            main.assert_called_once_with(event, open_event=editor, record_event=record, capture_requested=True)
             event.existing = True
             with patch.object(sys, 'argv', ['NiceShot', 'ms-screenclip:']):
                 run()
@@ -40,15 +86,16 @@ class ScreenClipTests(unittest.TestCase):
             main.assert_called_once()
             with patch.object(sys, 'argv', ['NiceShot', '--screenclip', 'ms-screenclip://capture/video']):
                 run()
-            self.assertEqual(factory.call_count, 4)
+            self.assertEqual(factory.call_count, 6)
 
     def test_manual_launch_forwards_only_to_editor(self):
         with patch.object(sys, 'platform', 'win32'), patch.object(sys, 'argv', ['NiceShot']), \
                 patch.object(screenclip, 'ClipEvent') as factory, patch('niceshot.main.main') as main:
             event, editor = Mock(existing=False), Mock()
-            factory.side_effect = lambda name=None: editor if name == screenclip.OPEN_EVENT else event
+            record = Mock()
+            factory.side_effect = channels(event, editor, record)
             run()
-            main.assert_called_once_with(event, open_event=editor, capture_requested=False)
+            main.assert_called_once_with(event, open_event=editor, record_event=record, capture_requested=False)
             editor.trigger.assert_not_called()
             event.existing = True
             run()
@@ -128,10 +175,11 @@ class ScreenClipTests(unittest.TestCase):
         with patch.object(sys, 'platform', 'win32'), patch.object(sys, 'argv', ['NiceShot', '--startup']), \
                 patch.object(screenclip, 'ClipEvent') as factory, patch('niceshot.main.main') as main:
             event, editor = Mock(), Mock()
-            factory.side_effect = lambda name=None: editor if name == screenclip.OPEN_EVENT else event
+            record = Mock()
+            factory.side_effect = channels(event, editor, record)
             event.existing = False
             run()
-            main.assert_called_once_with(event, open_event=editor, capture_requested=False)
+            main.assert_called_once_with(event, open_event=editor, record_event=record, capture_requested=False)
             self.assertIn('--startup', sys.argv)
             event.existing = True
             run()

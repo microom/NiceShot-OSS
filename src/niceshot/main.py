@@ -6,11 +6,14 @@ from PySide6.QtGui import QCursor, QIcon, QImage, QImageReader, QPixmap
 from PySide6.QtWidgets import (QApplication, QMenu, QSystemTrayIcon, QFileDialog,
                                QInputDialog, QMessageBox)
 from niceshot.i18n import set_language, tr
+from niceshot.video.clip import VideoClip
+from niceshot.video.backend import VIDEO, VIDEO_SCREEN, VIDEO_WINDOW, VIDEO_MODES, create_movie
 from niceshot.platform.native import (MAC, KEYS, Hotkeys, check_permission,
                                       ensure_window_visible, set_switcher_visible)
 from niceshot.platform.sound import play_capture_sound
 from niceshot.ui.shortcuts import preferences
 from niceshot.ui.settings import SettingsDialog
+from niceshot.ui.compare import CompareDialog
 from niceshot.notices import notices
 from niceshot.capture.picker import WindowPicker
 from niceshot.capture.region import RegionSelection, snapshot
@@ -26,6 +29,7 @@ def icon(name='NiceShot'):
 
 class NiceShot(QObject):
     requested = Signal(int)
+    record_requested = Signal()
     reopen_requested = Signal()
 
     def __init__(self, app):
@@ -37,30 +41,20 @@ class NiceShot(QObject):
         # Keep insertion order independent of display order, including deleted rows.
         self.capture_order = []
         self.deleted = []
+        self.recording = None
         self.selection = None
         self.picker = None
-        self.region = None
-        self.series_options = None
-        self.window_target = None
-        self.period = QTimer(self, timerType=Qt.PreciseTimer)
-        self.period.timeout.connect(self.repeat_region)
-        self.settle = QTimer(self, interval=120, singleShot=True)
-        self.settle.timeout.connect(self.grab_region)
-        self.status = CaptureNotice()
-        self.status.clicked.connect(self.show_panel)
-        self.next_shot = CaptureNotice()
-        self.next_shot.clicked.connect(self.repeat_region)
-        app.screenRemoved.connect(self.screen_removed)
         self.panel = Panel(self.settings)
         self.panel.setWindowIcon(icon())
         if MAC:
             self.panel.installEventFilter(self)
+        self.panel.frame_ready.connect(self.add_frame)
         self.panel.capture.connect(self.capture)
-        self.panel.change_limit.connect(self.configure)
         self.panel.settings_requested.connect(self.open_settings)
         self.panel.import_requested.connect(self.import_images)
         self.panel.copy_image.connect(self.copy_to_clipboard)
         self.panel.duplicate_image.connect(self.duplicate_image)
+        self.panel.comparison_ready.connect(self.add_comparison)
         self.panel.items.reordered.connect(self.move_image)
         self.panel.reset_order.clicked.connect(self.reset_order)
         self.panel.remove_image.connect(self.remove_image)
@@ -72,7 +66,11 @@ class NiceShot(QObject):
         self.notifications = self.settings.value('notifications', True, type=bool)
         self.timer = QTimer(self, interval=1000, timerType=Qt.PreciseTimer)
         self.timer.timeout.connect(self.tick)
+        self.record_delay = 0
         self.countdown = CaptureNotice()
+        self.countdown.setStyleSheet(            'QPushButton { background: #15233c; color: white; border: 2px solid #729df7;'
+            'border-radius: 14px; font-size: 19px; font-weight: 600; padding: 14px 24px; }'
+            'QPushButton:hover { background: #9a1932; border-color: #ff9aa8; }')
         self.countdown.clicked.connect(self.cancel_capture)
         self.pending = False
         self.restore_panel = False
@@ -87,12 +85,17 @@ class NiceShot(QObject):
                                          if self.tray.geometry().isValid() else QCursor.pos()))
         self.tray.activated.connect(self.activate)
         self.requested.connect(self.dispatch, Qt.QueuedConnection)
+        self.record_requested.connect(self.toggle_recording, Qt.QueuedConnection)
         self.reopen_requested.connect(self.reopen, Qt.QueuedConnection)
         self.keys = Hotkeys(app, self.requested.emit)
         if '--smoke-test' not in sys.argv:
             self.keys.update_extras(preferences(self.settings))
         self.tray.show()
         if '--smoke-test' in sys.argv:
+            if self.panel.record:
+                probe = create_movie()
+                print('Video:', probe.phase(), flush=True)
+                probe.close()
             print('Tray:', self.tray.isSystemTrayAvailable(), 'Hotkeys:', len(self.keys.refs), flush=True)
             icons_ok = all(not item.pixmap(16, 16).isNull()
                            for item in (app.windowIcon(), self.tray.icon()))
@@ -107,9 +110,8 @@ class NiceShot(QObject):
         self.reopen_handler = install_reopen_handler(self.reopen_requested.emit)
 
     def open_settings(self):
-        if self.pending or self.overlay or QApplication.activeModalWidget():
+        if self.recording or self.pending or self.overlay or QApplication.activeModalWidget():
             return
-        self.stop_series()
         dialog = SettingsDialog(self.panel if self.panel.isVisible() else None,
                                 self.settings, self.keys, self.limit, self.notifications,
                                 len(self.history), bool(self.deleted))
@@ -126,9 +128,12 @@ class NiceShot(QObject):
                 self.set_limit(dialog.limit.value())
         dialog.deleteLater()
 
-    def screen_removed(self, screen):
-        if self.region and self.region[0] == screen:
-            self.stop_series()
+    def toggle_recording(self):
+        if self.recording:
+            if not self.recording.editor:
+                self.recording.stop()
+        elif self.panel.record is not None:
+            self.capture(VIDEO)
 
     def dispatch(self, index):
         if index == 3:
@@ -158,7 +163,7 @@ class NiceShot(QObject):
 
     def reopen(self):
         # Reopening an app must not interrupt capture or reset the active edit.
-        if self.pending or self.overlay or self.region or self.window_target:
+        if self.pending or self.overlay:
             return
         modal = QApplication.activeModalWidget()
         if modal:
@@ -169,16 +174,24 @@ class NiceShot(QObject):
             self.show_panel(keep_selection=True)
 
     def show_panel(self, *, keep_selection=False):
+        if self.recording:
+            window = self.recording.editor or self.recording.button
+            window.raise_()
+            window.activateWindow()
+            return
+        if modal := QApplication.activeModalWidget():
+            self.bring_forward(modal)
+            return
         if self.pending or self.overlay:
             return
-        self.stop_series()
         self.notice.hide()
         if MAC:
             set_switcher_visible(True)
         row = 0
-        if keep_selection and self.panel.current is not None:
+        selected = self.panel.video if self.panel.video is not None else self.panel.current
+        if keep_selection and selected is not None:
             row = next((i for i, (_, image) in enumerate(self.history)
-                        if image is self.panel.current), 0)
+                        if image is selected), 0)
         self.panel.refresh(self.history, self.limit, row)
         self.bring_forward(self.panel)
 
@@ -217,7 +230,7 @@ class NiceShot(QObject):
         self.update_order_button()
 
     def reset_order(self):
-        selected = self.panel.current
+        selected = self.panel.video or self.panel.current
         self.history[:] = self.chronological()
         # Deleted rows return in LIFO order. Recompute their slots after a reset.
         order = [id(entry) for entry in self.history]
@@ -244,10 +257,12 @@ class NiceShot(QObject):
             self.notice.hide()
             self.panel.canvas.finish_text()
             entry = self.history.pop(row)
-            draft = self.panel.drafts.pop(entry[1].cacheKey(), None)
+            draft = None if isinstance(entry[1], VideoClip) else self.panel.drafts.pop(entry[1].cacheKey(), None)
             self.deleted.append((row, entry, draft))
             del self.deleted[:-5]
-            self.panel.refresh(self.history, self.limit, row)
+            current = self.panel.items.currentRow()
+            selected = current - 1 if row < current else current
+            self.panel.refresh(self.history, self.limit, max(0, selected))
             self.update_order_button()
             self.panel.set_restore_available(True)
             self.populate()
@@ -270,6 +285,12 @@ class NiceShot(QObject):
 
     def populate(self):
         self.menu.clear()
+        if self.recording:
+            if self.recording.editor:
+                self.menu.addAction(tr('録画をトリミング'), self.recording.editor.activateWindow)
+            else:
+                self.menu.addAction(tr('録画を停止'), self.recording.stop)
+            return
         shortcut = self.display_key(3)
         self.menu.addAction(tr('NiceShot を開く\t') + shortcut, self.show_panel)
         self.menu.addSeparator()
@@ -277,12 +298,8 @@ class NiceShot(QObject):
             keys = self.display_key(i)
             self.menu.addAction(title + '\t' + keys, lambda checked=False, mode=i:
                                 QTimer.singleShot(200, lambda: self.capture(mode)))
-        if self.region:
-            if not self.interval:
-                self.menu.addAction(tr('次の1枚'), lambda: QTimer.singleShot(200, self.repeat_region))
-            self.menu.addAction(tr('連続撮影を終了'), self.show_panel)
-        else:
-            self.menu.addAction(tr('連続撮影…'), self.configure_series)
+        if self.panel.record:
+            self.menu.addAction(tr('範囲を録画…'), lambda: QTimer.singleShot(200, lambda: self.capture(VIDEO)))
         self.menu.addSeparator()
         if self.history or self.deleted:
             self.menu.addAction(tr('履歴を消去'), self.clear)
@@ -296,10 +313,9 @@ class NiceShot(QObject):
         self.menu.addAction(tr('NiceShot を終了'), QApplication.quit)
 
     def ordered(self):
-        return [self.panel.result(im) for _, im in reversed(self.history)]
+        return [self.panel.result(im) for _, im in reversed(self.history) if not isinstance(im, VideoClip)]
 
     def configure(self):
-        self.stop_series()
         n, ok = QInputDialog.getInt(None, 'NiceShot', tr('保持する枚数（0 で無効）\n減らすと古い履歴は消えます。'), self.limit, 0, 50)
         if ok:
             self.set_limit(n)
@@ -314,7 +330,6 @@ class NiceShot(QObject):
         self.panel.refresh(self.history, self.limit, self.panel.items.currentRow())
 
     def clear(self):
-        self.stop_series()
         if QMessageBox.question(None, 'NiceShot', tr('すべての履歴を消去しますか？')) == QMessageBox.Yes:
             self.history.clear()
             self.capture_order.clear()
@@ -323,41 +338,59 @@ class NiceShot(QObject):
             self.notice.hide()
             self.update_panel()
 
-    def configure_series(self):
-        self.panel.series.setChecked(True)
-        self.show_panel()
+    @staticmethod
+    def allows_capture(dialog, mode):
+        return (dialog is None or (isinstance(dialog, SettingsDialog) and mode not in VIDEO_MODES)
+                or (mode == 0 and isinstance(dialog, CompareDialog)))
 
-    def capture(self, mode, seconds=0, interval=-1, count=0):
+    def capture(self, mode, seconds=0):
+        if mode in VIDEO_MODES and self.panel.record is None:
+            return
         modal = QApplication.activeModalWidget()
-        if self.pending or self.overlay:
+        if self.recording or self.pending or self.overlay:
             return
-        if modal and (not isinstance(modal, SettingsDialog) or interval >= 0 or seconds):
+        if modal and (not self.allows_capture(modal, mode) or seconds):
             return
-        if interval > 0 and (self.limit < 2 or count < 2):
-            QMessageBox.information(self.panel, 'NiceShot', tr('自動撮影には履歴を2枚以上に設定してください。'))
-            return
-        # Negative interval means single shot, zero means manual stepping.
-        self.series_options = (interval, count) if interval >= 0 else None
-        was_running = bool(self.region)
-        self.stop_series()
         self.pending = True
-        # Hiding the editor would also hide its modal settings dialog.
+        # Keep the editor and its modal child in the frozen screen image.
         self.restore_panel = modal is None and self.panel.isVisible() and not self.panel.isMinimized()
-        delay = was_running or self.restore_panel or self.notice.isVisible() or mode == 2
+        delay = self.restore_panel or self.notice.isVisible() or mode == 2
         if self.restore_panel:
             self.panel.hide()
         self.notice.hide()
-        if seconds:
-            self.remaining = seconds
-            self.timed_mode = mode
-            self.show_countdown()
-            self.timer.start()
+        # Let the user choose the subject before starting a video countdown.
+        self.record_delay = seconds if mode in (VIDEO, VIDEO_WINDOW) else 0
+        if seconds and not self.record_delay:
+            self.start_countdown(mode, seconds, lambda: self.take_shot(mode))
         else:
-            QTimer.singleShot(220 if delay else 0, lambda: self.take_shot(mode))
+            QTimer.singleShot(220 if delay else 0, lambda: self.take_shot(mode, modal))
+
+    def start_countdown(self, mode, seconds, action):
+        self.pending = True
+        self.remaining = seconds
+        self.timed_mode = mode
+        self.timed_action = action
+        self.countdown_screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        self.show_countdown()
+        self.timer.start()
 
     def show_countdown(self):
-        self.countdown.setText(tr('{remaining} 秒後に撮影     ×  キャンセル', remaining=self.remaining))
-        self.countdown.present(QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen())
+        if self.timed_mode in VIDEO_MODES:
+            title = tr('{remaining} 秒後に録画開始     ×  キャンセル', remaining=self.remaining)
+        elif self.timed_mode == 0:
+            title = tr('{remaining} 秒後に範囲選択     ×  キャンセル', remaining=self.remaining)
+        elif self.timed_mode == 2:
+            title = tr('{remaining} 秒後にウィンドウ選択     ×  キャンセル', remaining=self.remaining)
+        else:
+            title = tr('{remaining} 秒後に撮影     ×  キャンセル', remaining=self.remaining)
+        self.countdown.setText(title)
+        self.countdown.adjustSize()
+        if self.countdown_screen not in QApplication.screens():
+            self.countdown_screen = QApplication.primaryScreen()
+        area = self.countdown_screen.availableGeometry()
+        self.countdown.move(area.center().x() - self.countdown.width() // 2, area.top() + 36)
+        self.countdown.show()
+        self.countdown.raise_()
 
     def tick(self):
         self.remaining -= 1
@@ -366,34 +399,41 @@ class NiceShot(QObject):
             return
         self.timer.stop()
         self.countdown.hide()
-        QTimer.singleShot(150, lambda: self.take_shot(self.timed_mode))
+        action, self.timed_action = self.timed_action, None
+        QTimer.singleShot(150, self, action)
 
     def cancel_capture(self):
+        self.timed_action = None
         self.timer.stop()
         self.countdown.hide()
         self.pending = False
         self.finish_capture()
 
-    def take_shot(self, mode):
+    def take_shot(self, mode, modal=None):
         try:
-            modal = QApplication.activeModalWidget()
-            if modal and not isinstance(modal, SettingsDialog):
+            # The user may have closed the comparison while a notification faded.
+            if QApplication.activeModalWidget() is not modal or not self.allows_capture(modal, mode):
                 return
             check_permission()
-            if mode == 2:
+            if mode in (2, VIDEO_WINDOW):
                 self.picker = WindowPicker(self)
+                if mode == VIDEO_WINDOW:
+                    self.picker.finished.connect(self.record_window_selected)
+                    self.picker.start(recording=True)
+                    return
                 self.picker.finished.connect(self.window_finished)
-                self.picker.start(repeat=self.series_options is not None, dialog=modal)
+                self.picker.start(dialog=modal)
                 return
             screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
-            if mode == 1:
+            if mode in (1, VIDEO_SCREEN):
                 image = snapshot(screen)
-                if self.series_options:
-                    self.start_series(image, image.rect(), screen, image.size(), *self.series_options)
-                else:
-                    self.captured(image)
+                if mode == VIDEO_SCREEN:
+                    self.record_area(screen, image.rect(), image.rect())
+                    return
+                self.captured(image)
                 return
             self.selection = RegionSelection(self)
+            self.selection.recording = mode == VIDEO
             self.selection.selected.connect(self.region_selected)
             self.selection.finished.connect(self.release_overlay, Qt.QueuedConnection)
             self.selection.begin(screen, modal)
@@ -410,111 +450,31 @@ class NiceShot(QObject):
             QMessageBox.warning(None, tr('撮影できません'), str(error))
         finally:
             self.pending = self.picker is not None
-            if not self.pending and not self.selection:
+            if not self.pending and not self.selection and not self.recording:
                 self.finish_capture()
 
-    def window_finished(self, image, error):
+    def record_window_selected(self, image, error):
         target = self.picker.target
+        self.picker.deleteLater()
+        self.picker = None
+        self.pending = False
+        if error or target is None:
+            if error:
+                QMessageBox.warning(None, tr('録画できません'), error)
+            self.finish_capture()
+            return
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        self.record_area(screen, None, None, target)
+
+    def window_finished(self, image, error):
         self.picker.deleteLater()
         self.picker = None
         self.pending = False
         if error:
             QMessageBox.warning(None, tr('撮影できません'), error)
-        elif image is not None and self.series_options:
-            screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
-            self.window_target = target
-            self.start_series(image, image.rect(), screen, image.size(), *self.series_options)
         elif image is not None:
             self.captured(image)
         self.finish_capture()
-
-    def start_series(self, image, area, screen, size, interval, count):
-        self.region = (screen, screen.geometry(), size, area)
-        self.interval = interval
-        self.total = min(count, self.limit) if interval else 0
-        self.shots = 0
-        self.restore_panel = False
-        self.record_frame(image)
-        if MAC:
-            self.sync_switcher()
-
-    def record_frame(self, image):
-        self.copy(image)
-        self.shots += 1
-        if self.interval and self.shots >= self.total:
-            self.show_panel()
-            return
-        if self.interval:
-            label = tr('{interval}秒ごと   {shots} / {total} 枚', interval=self.interval, shots=self.shots, total=self.total)
-        else:
-            label = tr('{shots} 枚', shots=self.shots)
-        self.status.setText(tr('連続撮影   {label}      ■  停止', label=label))
-        self.present_series()
-        if self.interval and not self.period.isActive():
-            self.period.start(self.interval * 1000)
-
-    def present_series(self):
-        self.status.present(self.region[0])
-        if not self.interval:
-            self.next_shot.setText(tr('＋ 次の1枚'))
-            self.next_shot.adjustSize()
-            self.next_shot.move(self.status.x() - self.next_shot.width() - 6, self.status.y())
-            self.next_shot.show()
-
-    def repeat_region(self):
-        if not self.region or self.settle.isActive():
-            return
-        if QApplication.activeModalWidget() or self.menu.isVisible():
-            return
-        if self.window_target:
-            self.grab_region()
-            return
-        _, geometry, size, area = self.region
-        badge = self.status.geometry()
-        if not self.interval:
-            badge = badge.united(self.next_shot.geometry())
-        badge = badge.translated(-geometry.topLeft())
-        badge_pixels = QRect(round(badge.x()*size.width()/geometry.width()),
-                             round(badge.y()*size.height()/geometry.height()),
-                             round(badge.width()*size.width()/geometry.width()),
-                             round(badge.height()*size.height()/geometry.height()))
-        if area.intersects(badge_pixels.adjusted(-32, -32, 32, 32)):
-            self.status.hide()
-            self.next_shot.hide()
-            # Allow the compositor to remove the Stop button before capture.
-            self.settle.start()
-        else:
-            self.grab_region()
-
-    def grab_region(self):
-        if not self.region:
-            return
-        if QApplication.activeModalWidget() or self.menu.isVisible():
-            self.present_series()
-            return
-        screen, geometry, size, area = self.region
-        try:
-            if self.window_target:
-                self.record_frame(self.window_target.grab())
-                return
-            if screen not in QApplication.screens() or screen.geometry() != geometry:
-                raise RuntimeError(tr('ディスプレイ構成が変わったため連続撮影を終了しました。'))
-            frame = screen.grabWindow(0).toImage()
-            if frame.isNull() or frame.size() != size:
-                raise RuntimeError(tr('画面のサイズが変わったか、画像を取得できません。'))
-            frame.setDevicePixelRatio(1)
-            self.record_frame(frame.copy(area))
-        except Exception as error:
-            self.stop_series()
-            QMessageBox.warning(None, tr('連続撮影を終了しました'), str(error))
-
-    def stop_series(self):
-        self.period.stop()
-        self.settle.stop()
-        self.region = None
-        self.window_target = None
-        self.next_shot.hide()
-        self.status.hide()
 
     def display_key(self, index):
         return KEYS[index].replace('Alt', 'Option') if MAC else KEYS[index]
@@ -525,7 +485,7 @@ class NiceShot(QObject):
             return
         # Wait for the selection overlay to close before displaying the new image.
         if (self.history and self.settings.value('showAfterCapture', False, type=bool)
-                and not isinstance(QApplication.activeModalWidget(), SettingsDialog)):
+                and QApplication.activeModalWidget() is None):
             self.restore_panel = True
         if self.notifications and not self.restore_panel:
             screen = QApplication.primaryScreen()
@@ -536,31 +496,75 @@ class NiceShot(QObject):
         if self.restore_panel:
             self.restore_panel = False
             self.show_panel()
-        elif isinstance(dialog := QApplication.activeModalWidget(), SettingsDialog):
+        elif isinstance(dialog := QApplication.activeModalWidget(), (SettingsDialog, CompareDialog)):
             dialog.activateWindow()
+
+    def add_frame(self, image):
+        if not self.panel.video or image.isNull():
+            return
+        if len(self.history) >= self.limit and self.chronological()[-1][1] is self.panel.video:
+            self.panel.show_feedback(tr('元動画を残すため、履歴の空きを作るか上限を増やしてください。'), success=False)
+            return
+        self.add_history(image)
+        self.panel.items.scrollToTop()
+        self.panel.show_feedback(tr('静止画を履歴に追加しました'))
+
+    def record_area(self, screen, area, pixels, target=None):
+        if self.record_delay:
+            seconds, self.record_delay = self.record_delay, 0
+            self.start_countdown(VIDEO, seconds, lambda: self.record_area(screen, area, pixels, target))
+            return
+        self.pending = False
+        from niceshot.video.session import Recording
+        self.recording = Recording(self)
+        self.recording.finished.connect(self.video_finished)
+        self.recording.captured.connect(self.keep_video)
+
+        cursor = self.settings.value('video/cursor', True, type=bool)
+        # Let the selection overlay close before recording starts.
+        fps = 60 if str(self.settings.value('video/fps', 30)) == '60' else 30
+        QTimer.singleShot(150, self.recording, lambda: self.recording.start(screen, area, pixels, cursor, fps, target))
+
+    def keep_video(self, clip):
+        self.add_history(clip)
+        self.restore_panel = True
+
+    def video_finished(self):
+        self.recording = None
+        self.finish_capture()
+        if MAC:
+            self.sync_switcher()
 
     @property
     def overlay(self):
         return self.selection.active if self.selection else None
 
     def region_selected(self, image, area, screen, size):
-        if self.series_options:
-            self.start_series(image, area, screen, size, *self.series_options)
+        if self.selection.recording:
+            self.record_area(screen, area, QRect(0, 0, size.width(), size.height()))
         else:
             self.captured(image)
 
     def release_overlay(self):
         self.selection.deleteLater()
         self.selection = None
-        self.finish_capture()
+        if not self.recording and not self.pending:
+            self.finish_capture()
 
     def copy_to_clipboard(self, image):
         QApplication.clipboard().setImage(image)
         if self.panel.isVisible():
             self.panel.show_feedback(tr('クリップボードにコピーしました'))
 
+    def add_comparison(self, image):
+        self.add_history(image)
+        self.panel.items.scrollToTop()
+        self.panel.show_feedback(tr('比較画像を履歴に追加しました'))
+
     def duplicate_image(self, row):
         if not 0 <= row < len(self.history):
+            return
+        if isinstance(self.history[row][1], VideoClip):
             return
         if len(self.history) >= self.limit:
             QMessageBox.information(self.panel, 'NiceShot',
@@ -683,7 +687,7 @@ class NiceShot(QObject):
             self.panel.show_saved(destination)
 
 
-def main(clip_event=None, *, open_event=None, capture_requested=False):
+def main(clip_event=None, *, open_event=None, record_event=None, capture_requested=False):
     app = QApplication(sys.argv)
     app.setApplicationName('NiceShot')
     app.setWindowIcon(icon())
@@ -692,6 +696,8 @@ def main(clip_event=None, *, open_event=None, capture_requested=False):
     service = NiceShot(app)
     if clip_event:
         clip_event.listen(app, lambda: service.requested.emit(0))
+    if record_event:
+        record_event.listen(app, service.record_requested.emit)
     if open_event:
         open_event.listen(app, service.reopen_requested.emit)
     if MAC:

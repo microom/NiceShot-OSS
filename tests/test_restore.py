@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QMimeData, QPoint, Qt, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QImage, QKeySequence
@@ -9,6 +9,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from niceshot.main import NiceShot
+from niceshot.video.clip import VideoClip
 
 app = QApplication.instance() or QApplication([])
 
@@ -26,6 +27,32 @@ class RestoreTests(unittest.TestCase):
         self.panel = self.service.panel
         self.addCleanup(self.service.tray.hide)
         self.addCleanup(self.panel.close)
+
+    def test_join_comparison_keeps_annotated_sources_and_clipboard(self):
+        a, b = self.add(), self.add()
+        p = self.panel
+        p.show()
+        app.processEvents()
+        p.set_mode('number')
+        QTest.mouseClick(p.canvas, Qt.LeftButton, pos=p.canvas.target().center())
+        annotated = p.canvas.image.copy()
+        self.assertNotEqual(annotated, b)
+        self.clipboard.reset_mock()
+        p.compare.click()
+        app.processEvents()
+        dialog = QApplication.activeModalWidget()
+        dialog.join.click()
+        self.assertEqual(len(self.service.history), 3)
+        self.assertEqual(p.items.currentRow(), 0)
+        self.assertEqual(p.current.copy(0, 0, 400, 200), annotated)
+        self.assertEqual(p.current.copy(400, 0, 400, 200), a)
+        self.assertFalse(p.canvas.marks)
+        self.assertIs(self.service.history[1][1], b)
+        self.assertIs(self.service.history[2][1], a)
+        p.items.setCurrentRow(1)
+        self.assertEqual(p.canvas.image, annotated)
+        self.assertEqual(len(p.canvas.marks), 1)
+        self.clipboard.setImage.assert_not_called()
 
     def add(self):
         image = QImage(400, 200, QImage.Format_ARGB32)
@@ -45,6 +72,7 @@ class RestoreTests(unittest.TestCase):
         QTest.qWait(60)
         drag = factory.return_value
         drag.exec.return_value = Qt.CopyAction
+        drag.target.return_value = p.items.viewport()  # Last Qt target before leaving the app.
         view = p.items.viewport()
         pos = p.items.visualItemRect(p.items.item(1)).center()
         with patch('niceshot.ui.panel.QTimer.singleShot') as timer:
@@ -64,7 +92,40 @@ class RestoreTests(unittest.TestCase):
         self.assertFalse(path.exists())
 
     @patch('niceshot.ui.panel.QDrag')
-    def test_cancel_drag_removes_temporary_file(self, factory):
+    @patch('niceshot.ui.panel.sys')
+    def test_mac_native_drop_has_grace_period(self, platform, factory):
+        self.add()
+        platform.platform = 'darwin'
+        drag = factory.return_value
+        drag.exec.return_value = Qt.IgnoreAction
+        with patch('niceshot.ui.panel.QTimer.singleShot') as timer:
+            self.panel.items.startDrag(Qt.CopyAction)
+        path = Path(drag.setMimeData.call_args.args[0].urls()[0].toLocalFile())
+        self.assertFalse(QImage(str(path)).isNull())
+        self.assertEqual(timer.call_args.args[0], 30000)
+        timer.call_args.args[1]()
+        self.assertFalse(path.exists())
+
+    @patch('niceshot.ui.panel.QDrag')
+    def test_internal_drop_removes_temporary_file(self, factory):
+        self.add()
+        items = self.panel.items
+        drag = factory.return_value
+        def drop(action):
+            event = Mock()
+            event.source.return_value = items
+            event.position.return_value.toPoint.return_value = QPoint(1, 1)
+            items.dropEvent(event)
+            return action
+        drag.exec.side_effect = drop
+        items.startDrag(Qt.CopyAction)
+        path = Path(drag.setMimeData.call_args.args[0].urls()[0].toLocalFile())
+        self.assertFalse(path.exists())
+
+    @patch('niceshot.ui.panel.QDrag')
+    @patch('niceshot.ui.panel.sys')
+    def test_cancel_drag_removes_temporary_file(self, platform, factory):
+        platform.platform = 'win32'
         self.add()
         drag = factory.return_value
         drag.exec.return_value = Qt.IgnoreAction
@@ -72,6 +133,135 @@ class RestoreTests(unittest.TestCase):
         mime = drag.setMimeData.call_args.args[0]
         self.assertFalse(Path(mime.urls()[0].toLocalFile()).exists())
         self.assertEqual(len(self.service.history), 1)
+
+    def test_drag_large_import_uses_snapshot_and_invalidates_edits(self):
+        p = self.panel
+        image = QImage(1200, 1000, QImage.Format_ARGB32)
+        image.fill(Qt.green)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'image.png'
+            self.assertTrue(image.save(str(path)))
+            mime = QMimeData()
+            mime.setUrls([QUrl.fromLocalFile(str(path))])
+            self.service.import_images(mime)
+            path.unlink()
+            self.assertTrue(p.drag_png.pool.waitForDone(5000))
+            self.assertEqual(p.drag_png.data[0], p.current.cacheKey())
+            self.assertTrue(p.drag_png.write(p.current, str(path)))
+            self.assertEqual(QImage(str(path)).pixelColor(0, 0), Qt.green)
+            edited = image.copy()
+            edited.fill(Qt.red)
+            p.canvas.commit(edited, ())
+            self.assertTrue(p.drag_png.write(edited, str(path)))
+            self.assertEqual(QImage(str(path)).pixelColor(0, 0), Qt.red)
+            self.assertTrue(p.drag_png.pool.waitForDone(5000))
+
+    @patch('niceshot.video.editor.create_movie')
+    @patch('niceshot.ui.panel.QDrag')
+    def test_video_drag_and_mixed_reorder(self, factory, player):
+        image = self.add()
+        clip = VideoClip(TemporaryDirectory(), QImage(), 4., 0., 4.)
+        clip.path.write_bytes(b'full')
+        self.service.add_history(clip)
+        p = self.panel
+        self.assertTrue(p.preparation.isHidden())
+        d = factory.return_value
+        d.exec.return_value = Qt.CopyAction
+        with patch('niceshot.ui.panel.QTimer.singleShot') as timer:
+            p.items.startDrag(Qt.CopyAction)
+        mime = d.setMimeData.call_args.args[0]
+        path = Path(mime.urls()[0].toLocalFile())
+        self.assertFalse(mime.hasImage())
+        self.assertEqual(path.suffix, '.mp4')
+        self.assertNotEqual(path, clip.path)
+        self.assertEqual(path.read_bytes(), b'full')
+        timer.call_args.args[1]()
+        self.assertFalse(path.exists())
+        self.assertTrue(clip.path.exists())
+
+        def drop(action):
+            event = Mock()
+            event.source.return_value = p.items
+            event.position.return_value.toPoint.return_value = QPoint(1, 2000)
+            p.items.dropEvent(event)
+            return action
+
+        d.exec.side_effect = drop
+        p.editor.timeline.start = 1.
+        p.editor.timeline.range_changed.emit()
+        p.items.startDrag(Qt.CopyAction)
+        self.assertFalse(d.setMimeData.call_args.args[0].hasUrls())
+        self.assertEqual([im for _, im in self.service.history], [image, clip])
+        self.assertIs(p.video, clip)
+        self.assertEqual(p.editor.timeline.start, 1.)
+        self.assertFalse(p.preparation.isHidden())
+        self.service.reset_order()
+        self.assertIs(self.service.history[0][1], clip)
+        p.editor.reset_range()
+        self.assertTrue(p.preparation.isHidden())
+
+    @patch('niceshot.video.editor.create_movie')
+    @patch('niceshot.ui.drag.create_movie')
+    def test_trim_indicator_on_failure_retry_and_switch(self, create, player):
+        self.add()
+        clip = VideoClip(TemporaryDirectory(), QImage(), 4., 0., 4.)
+        self.service.add_history(clip)
+        p = self.panel
+        badge = p.preparation
+        self.assertTrue(badge.testAttribute(Qt.WA_TransparentForMouseEvents))
+        p.editor.timeline.start = 1.
+        p.editor.timeline.range_changed.emit()
+        self.assertTrue(badge.timer.isActive())
+        p.drag_movie.delay.stop()
+        create.side_effect = OSError()
+        p.drag_movie.begin()
+        self.assertTrue(badge.isHidden())
+        self.assertFalse(badge.timer.isActive())
+        self.assertIsNone(p.drag_movie.source(clip, 1., 4.))
+        self.assertFalse(badge.isHidden())
+        p.items.setCurrentRow(1)
+        self.assertTrue(badge.isHidden())
+        self.assertFalse(badge.timer.isActive())
+
+    @patch('niceshot.ui.drag.create_movie')
+    @patch('niceshot.video.editor.create_movie')
+    @patch('niceshot.ui.panel.QDrag')
+    def test_drag_only_latest_trim(self, factory, player, create):
+        clip = VideoClip(TemporaryDirectory(), QImage(), 4., 0., 4.)
+        clip.path.write_bytes(b'full')
+        self.service.add_history(clip)
+        p = self.panel
+        job = p.drag_movie
+        badge = p.preparation
+        movie = create.return_value
+        movie.phase.side_effect = ['ready', 'saved', 'ready', 'saved']
+        for start in (1., 2.):
+            p.editor.timeline.start = start
+            p.editor.timeline.range_changed.emit()
+            job.delay.stop()
+            job.begin()
+            job.tick()
+            movie.export_start_end_.assert_called_with(job.path, start, 4.)
+            Path(job.path).write_bytes(str(start).encode())
+            if start == 1.:
+                p.editor.timeline.start = 2.
+                p.editor.timeline.range_changed.emit()
+            job.tick()
+            if start == 1.:
+                self.assertIsNone(job.source(clip, 2., 4.))
+                self.assertFalse(badge.isHidden())
+        self.assertTrue(badge.isHidden())
+        self.assertFalse(badge.timer.isActive())
+        d = factory.return_value
+        d.exec.return_value = Qt.CopyAction
+        with patch('niceshot.ui.panel.QTimer.singleShot') as timer:
+            p.items.startDrag(Qt.CopyAction)
+        path = Path(d.setMimeData.call_args.args[0].urls()[0].toLocalFile())
+        self.assertEqual(path.read_bytes(), b'2.0')
+        timer.call_args.args[1]()
+        self.assertEqual(clip.path.read_bytes(), b'full')
+        p.editor.reset_range()
+        self.assertIsNone(job.folder)
 
     def test_paste_from_empty_history_and_repeat(self):
         p = self.panel
@@ -151,7 +341,7 @@ class RestoreTests(unittest.TestCase):
         QTest.mouseRelease(c, Qt.LeftButton, pos=pos + QPoint(120, 60))
         edited = c.image
         self.assertNotEqual(edited, original)
-        p.delete.click()
+        p.items.itemWidget(p.items.item(0)).findChild(QPushButton, 'delete').click()
         self.assertTrue(p.empty.isVisible())
         self.assertTrue(p.restore_deleted.isVisible())
         QTest.keySequence(p, QKeySequence(QKeySequence.Undo))
@@ -165,7 +355,6 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(c.image, edited)
 
     def test_reorder_export_and_reset(self):
-        from unittest.mock import Mock
         from PIL import Image, ImageSequence
         s, p = self.service, self.panel
         a = self.add()
@@ -267,6 +456,19 @@ class RestoreTests(unittest.TestCase):
         self.assertFalse(s.deleted)
         self.assertIs(s.history[0][1], c)
 
+    def test_delete_another_row_keeps_the_selected_image(self):
+        older, selected, newer = self.add(), self.add(), self.add()
+        p = self.panel
+        p.items.setCurrentRow(1)
+        for index in (0, 1):
+            button = p.items.itemWidget(p.items.item(index)).findChild(QPushButton, 'delete')
+            button.click()
+            self.assertIs(p.current, selected)
+            self.assertEqual(p.items.currentRow(), 0)
+        self.assertEqual(len(self.service.history), 1)
+        self.service.restore_image()
+        self.assertIs(self.service.history[1][1], older)
+
     def test_duplicate_inactive_row_and_edit_independently(self):
         p = self.panel
         source = self.add()
@@ -280,9 +482,9 @@ class RestoreTests(unittest.TestCase):
         other = self.add()
         app.processEvents()
         self.clipboard.reset_mock()
-        controls = p.items.itemWidget(p.items.item(1))
-        button = controls.findChild(QPushButton)
-        QTest.mouseClick(button, Qt.LeftButton)
+        with patch('niceshot.ui.panel.QMenu') as menu:
+            menu.return_value.exec.return_value = menu.return_value.addAction.return_value
+            p.history_menu(p.items.visualItemRect(p.items.item(1)).center())
         app.processEvents()
         clone = p.current
         self.assertEqual(len(self.service.history), 3)

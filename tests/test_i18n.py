@@ -60,8 +60,6 @@ class LanguageTests(unittest.TestCase):
         service.history = [('12:00', image), ('11:00', image.copy())]
         panel.refresh(service.history, 10, 1)
         panel.mode.setCurrentIndex(2)
-        panel.interval.setCurrentIndex(2)
-        panel.series.setChecked(True)
         panel.set_mode('text')
         canvas = panel.canvas
         undo = canvas.undo_stack
@@ -76,8 +74,6 @@ class LanguageTests(unittest.TestCase):
             service.open_settings()
         self.assertEqual(settings.value('language'), 'en')
         self.assertEqual(panel.mode.currentText(), 'Window')
-        self.assertEqual(panel.interval.currentText(), 'Every 3 s')
-        self.assertTrue(panel.series.isChecked())
         self.assertEqual(panel.items.currentRow(), 1)
         self.assertIs(panel.current, service.history[1][1])
         self.assertIs(panel.canvas.undo_stack, undo)

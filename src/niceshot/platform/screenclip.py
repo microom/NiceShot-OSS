@@ -7,6 +7,7 @@ from threading import Thread
 from niceshot.i18n import tr
 
 EVENT = r'Local\imoan.soft.NiceShot.ScreenClip.1'
+RECORD_EVENT = r'Local\imoan.soft.NiceShot.RecordRegion.1'
 OPEN_EVENT = r'Local\imoan.soft.NiceShot.OpenEditor.1'
 NAME = 'NiceShot.ScreenClip'
 PROGID = NAME + '.1'
@@ -19,6 +20,13 @@ def is_clip_request(args):
     # Do not accept callback URLs, file paths, video requests or arbitrary switches.
     return len(args) == 1 and bool(re.fullmatch(
         r'ms-screenclip:(?://)?/?(?:\?source=hotkey)?', args[0], re.I | re.ASCII))
+
+
+def is_record_request(args):
+    # Accept only interactive shell requests, never callback or file parameters.
+    return len(args) == 1 and bool(re.fullmatch(
+        r'ms-screenclip:///?\?source=(?:screenrecorderhotkey(?:&type=recording)?|hotkey&type=recording)',
+        args[0], re.I | re.ASCII))
 
 
 def packaged():

@@ -93,19 +93,15 @@ def exercise():
             assert not any(isinstance(w, Canvas) for w in app.topLevelWidgets())
 
         QCursor.setPos(-220, 60)
-        shot.series_options = (0, 2)
-        with patch.object(shot, 'start_series') as series:
+        with patch.object(shot, 'captured') as captured:
             shot.take_shot(0)
             b = next(v for v, s in shot.selection.layers.items() if s == second)
             QTest.mousePress(b, Qt.LeftButton, pos=QPoint(10, 20))
             QTest.mouseRelease(b, Qt.LeftButton, pos=QPoint(50, 70))
             QTest.qWait(20)
-            series.assert_called_once()
-            _, area, target, size, interval, count = series.call_args.args
-            assert target is second and size.toTuple() == (1024, 768)
-            assert area == QRect(20, 40, 81, 101) and (interval, count) == (0, 2)
+            captured.assert_called_once()
+            assert captured.call_args.args[0].size().toTuple() == (81, 101)
 
-        shot.series_options = None
         captures.clear()
         shot.take_shot(1)
         assert len(captures) == 1 and shot.selection is None

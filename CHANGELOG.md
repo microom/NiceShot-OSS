@@ -1,5 +1,25 @@
 # 変更履歴
 
+## 1.2.0
+
+### 日本語
+
+履歴から2枚の画像を選び、横並びやスライドで比較できるようになりました。2枚を同時に拡大・移動できます。
+
+- 一部のアプリでウィンドウを撮影すると画像が真っ黒になる問題を修正しました。
+- 編集画面にズームスライダーを追加しました。遅延撮影では開始までの残り秒数が表示されます。
+- 履歴の各行から画像を削除できるようになりました。複製は右クリックから行えます。
+- 連続撮影を廃止しました。複数の画像を連番やアニメーションGIFで保存する機能は引き続き使えます。
+
+### English
+
+Compare two screenshots from your history side by side or with a slider. Zoom and pan both images together.
+
+- Fixed an issue that caused window captures to appear black in some apps.
+- Added a zoom slider to the editor and a countdown for delayed captures.
+- Delete images directly from each history row. Right-click an image to duplicate it.
+- Removed continuous capture. You can still save multiple images as numbered files or an animated GIF.
+
 ## 1.0.2
 
 ### 日本語

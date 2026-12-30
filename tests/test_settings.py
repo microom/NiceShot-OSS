@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QEvent, QPoint, QSettings, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSettings, Qt
 from PySide6.QtGui import QImage, QPixmap, QScreen
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox
@@ -227,10 +227,6 @@ class SettingsTests(unittest.TestCase):
         service.reopen()
         self.assertFalse(service.panel.isVisible())
         service.pending = False
-        service.region = (None,)
-        service.reopen()
-        self.assertFalse(service.panel.isVisible())
-        service.region = None
 
     def test_capture_sound_is_independent_of_notifications(self):
         service = self.capture_service()
@@ -287,6 +283,74 @@ class SettingsTests(unittest.TestCase):
             service.take_shot(1)
             self.assertFalse(service.panel.isVisible())
             notify.assert_called_once()
+
+    def test_region_capture_during_comparison(self):
+        service = self.capture_service()
+        self.settings.setValue('showAfterCapture', True)
+        self.settings.setValue('captureSound', False)
+        for color in (Qt.red, Qt.green):
+            item = QImage(400, 200, QImage.Format_ARGB32)
+            item.fill(color)
+            service.add_history(item)
+        service.show_panel()
+        service.panel.compare.click()
+        app.processEvents()
+        dialog = app.activeModalWidget()
+        dialog.swap.click()
+        view = dialog.view
+        view.zoom = 2.
+        view.move_view(QPointF(.1, -.1))
+        sources = view.images
+        screen = app.primaryScreen()
+        with patch('niceshot.main.check_permission'), patch.object(QScreen, 'grabWindow') as grab, \
+                patch('niceshot.main.QApplication.clipboard') as clipboard:
+            service.dispatch(1)
+            service.dispatch(2)
+            service.capture(0, seconds=3)
+            self.assertFalse(service.pending)
+            grab.assert_not_called()
+            for button in (dialog.side, dialog.slider):
+                button.click()
+                view.split = .35
+                app.processEvents()
+                frame = view.grab().scaled(screen.size())
+                frame.setDevicePixelRatio(1)
+                grab.return_value = frame
+                before = len(service.history)
+                service.requested.emit(0)
+                QTest.qWait(60)
+                self.assertIs(service.overlay.parentWidget(), dialog)
+                self.assertTrue(dialog.isVisible())
+                self.assertTrue(service.panel.isVisible())
+                QTest.keyClick(service.overlay, Qt.Key_Escape)
+                QTest.qWait(40)
+                self.assertIsNone(service.overlay)
+                self.assertEqual(len(service.history), before)
+                clipboard.return_value.setImage.assert_not_called()
+                service.dispatch(0)
+                QTest.qWait(40)
+                area = QRect(screen.size().width()//4, screen.size().height()//4,
+                             screen.size().width()//2, screen.size().height()//2)
+                QTest.mousePress(service.overlay, Qt.LeftButton, pos=area.topLeft())
+                QTest.mouseRelease(service.overlay, Qt.LeftButton, pos=area.bottomRight())
+                QTest.qWait(40)
+                self.assertIsNone(service.overlay)
+                self.assertIs(app.activeModalWidget(), dialog)
+                self.assertEqual(len(service.history), before + 1)
+                expected = frame.toImage().copy(area)
+                self.assertEqual(service.history[0][1], expected)
+                clipboard.return_value.setImage.assert_called_once_with(expected)
+                clipboard.reset_mock()
+                self.assertEqual(view.images, sources)
+                self.assertEqual(dialog.indices, (1, 0))
+                self.assertEqual(view.wipe, button is dialog.slider)
+                self.assertEqual((view.split, view.zoom, view.offset), (.35, 2., QPointF(.1, -.1)))
+            service.dispatch(0)
+            dialog.reject()
+            QTest.qWait(50)
+            self.assertFalse(service.pending)
+            self.assertIsNone(service.overlay)
+            self.assertIs(service.panel.current, service.history[0][1])
 
     def test_capture_while_editing_settings(self):
         service = self.capture_service()

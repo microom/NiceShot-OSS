@@ -72,6 +72,8 @@ class ShortcutPane(QWidget):
 
     def windows_keys(self, layout):
         from niceshot.platform import screenclip
+        from niceshot.video.backend import available
+        video = available()
         self.packaged = screenclip.packaged()
         heading = QHBoxLayout()
         heading.addWidget(QLabel(tr('Windows の撮影キー'), objectName='heading'))
@@ -106,7 +108,8 @@ class ShortcutPane(QWidget):
         line.setFixedHeight(1)
         rows.addWidget(line, 3, 0, 1, 3)
 
-        rows.addWidget(QLabel('Win + Shift + S', objectName='shortcutName'), 4, 0)
+        keys = 'Win + Shift + S' + ('\nWin + Shift + R' if video else '')
+        rows.addWidget(QLabel(keys, objectName='shortcutName'), 4, 0)
         self.clip_status = QLabel()
         rows.addWidget(self.clip_status, 4, 1)
         self.candidate = QPushButton()
@@ -122,8 +125,12 @@ class ShortcutPane(QWidget):
         rows.addLayout(actions, 4, 2, Qt.AlignRight)
         self.clip_help = QLabel(objectName='shortcutHint', wordWrap=True)
         rows.addWidget(self.clip_help, 5, 0, 1, 3)
-        layout.addWidget(QLabel(tr('Win + Shift + S は試験機能です。録画や他のアプリとの連携に影響する場合があります。'),
-                                objectName='shortcutHint', wordWrap=True))
+        if video:
+            rows.addWidget(QLabel(tr('Win + Shift + S で範囲撮影、Win + Shift + R で範囲録画。録画中は同じキーで停止します。'),
+                                  objectName='shortcutHint', wordWrap=True), 6, 0, 1, 3)
+        hint = (tr('試験機能です。Windows のバージョンによっては録画や他のアプリとの連携が動作しない場合があります。')
+                if video else tr('Win + Shift + S は試験機能です。他のアプリとの連携に影響する場合があります。'))
+        layout.addWidget(QLabel(hint, objectName='shortcutHint', wordWrap=True))
         self.refresh_clip()
 
     @staticmethod

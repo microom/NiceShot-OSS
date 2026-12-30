@@ -24,6 +24,7 @@ class RegionSelection(QObject):
         self.layers = {}
         self.active = None
         self.closing = False
+        self.recording = False
 
     def begin(self, first, dialog=None):
         # Capture the cursor display first. Showing even one overlay before all
@@ -32,6 +33,7 @@ class RegionSelection(QObject):
         images = [(s, snapshot(s)) for s in screens]
         for screen, image in images:
             view = Canvas(image, overlay=True)
+            view.recording = self.recording
             self.layers[view] = screen
             if dialog:
                 view.setParent(dialog, view.windowFlags())

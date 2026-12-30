@@ -1,5 +1,6 @@
 import argparse
 import os
+import platform
 import plistlib
 import re
 import subprocess
@@ -23,13 +24,18 @@ def development_identity():
     raise SystemExit('Apple Development 証明書がありません。仮署名でビルドする場合は NICESHOT_SIGN_IDENTITY=- を指定してください。')
 
 
-def build(portable=False, vc1444_dir=None):
+def build(portable=False, vc1444_dir=None, *, video_test=False):
     if vc1444_dir and not portable:
         raise SystemExit('Use --vc1444-dir with --portable or scripts/build_msix.py')
     root = Path(__file__).resolve().parents[1]
     src = root / 'src'
     dist = root / 'dist'
     work = root / 'build'
+    if video_test:
+        if sys.platform != 'win32' or portable:
+            raise SystemExit('--video-test requires a Windows directory build')
+        # Keep the registered MS-SCREENCLIP executable at its original path.
+        dist = work / 'windows-video' / 'dist'
     if portable:
         if sys.platform != 'win32':
             raise SystemExit('--portable はWindows版専用です。')
@@ -39,9 +45,11 @@ def build(portable=False, vc1444_dir=None):
     work.mkdir(parents=True, exist_ok=True)
     # Compile the optional operation sound into PYZ, never ship a loose audio file.
     sound = root / 'build' / 'capture.wav'
+    if not sound.is_file():
+        sound = root / 'assets' / 'sounds' / 'capture.wav'
     audio = sound.read_bytes() if sound.is_file() else b''
     if audio and not (audio.startswith(b'RIFF') and audio[8:12] == b'WAVE'):
-        raise ValueError('Expected a PCM WAV file in build/capture.wav')
+        raise ValueError(f'Expected a PCM WAV file in {sound}')
     generated = work / 'generated'
     generated.mkdir(exist_ok=True)
     (generated / '_niceshot_audio.py').write_text(f'WAV = {audio!r}\n', encoding='ascii')
@@ -67,6 +75,14 @@ def build(portable=False, vc1444_dir=None):
                      '--add-data', f'{notices}{os.pathsep}assets',
                      '--osx-bundle-identifier=local.niceshot.app'])
         if sys.platform == 'darwin':
+            if int(platform.mac_ver()[0].split('.')[0]) >= 15:
+                movie = work / 'NiceShotVideo.dylib'
+                subprocess.run(['xcrun', 'swiftc', '-swift-version', '5', '-O', '-emit-library',
+                                '-target', platform.machine() + '-apple-macosx15.0',
+                                '-module-name', 'NiceShotVideo', '-Xlinker', '-install_name',
+                                '-Xlinker', '@rpath/' + movie.name,
+                                str(src / 'niceshot/video/Movie.swift'), '-o', str(movie)], check=True)
+                args.extend(['--add-binary', f'{movie}{os.pathsep}.'])
             identity = development_identity()
             if identity != '-':
                 args.extend(['--codesign-identity', identity])
@@ -97,5 +113,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--portable', action='store_true', help='Build a standalone Windows executable')
     parser.add_argument('--vc1444-dir', type=Path, help='Use verified x64 VC143 release DLLs for Portable')
+    parser.add_argument('--video-test', action='store_true', help='Reuse the Windows video test install')
     args = parser.parse_args()
-    build(args.portable, args.vc1444_dir)
+    build(args.portable, args.vc1444_dir, video_test=args.video_test)

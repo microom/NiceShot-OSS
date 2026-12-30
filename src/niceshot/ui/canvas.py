@@ -80,6 +80,7 @@ class Canvas(QWidget):
         self.hand = False
         self.setMouseTracking(not overlay)
         self.overlay = overlay
+        self.recording = False
         self.dimmed = overlay
         self.background = QColor('#e9edf2')
         self.mode = 'crop'
@@ -291,13 +292,23 @@ class Canvas(QWidget):
                 p.fillRect(self.rect(), QColor(0, 5, 17, 105))
             if selecting:
                 p.setClipping(False)
-                p.setPen(QPen(QColor('#51e3d1'), 2))
+                p.setPen(QPen(QColor('#ff4965' if self.recording else '#51e3d1'), 2))
                 p.drawRect(area.adjusted(0, 0, -1, -1))
                 size = self.selection_rect(self.pixel(self.start), self.pixel(self.end))
                 label = QRect(max(0, min(area.x(), self.width()-140)), max(0, area.y()-32), 140, 28)
                 p.fillRect(label, QColor('#192331'))
                 p.setPen(Qt.white)
                 p.drawText(label, Qt.AlignCenter, f'{size.width()} × {size.height()} px')
+
+            if self.recording and self.dimmed and not selecting:
+                tip = tr('ドラッグで範囲録画  ·  Escでキャンセル')
+                width = p.fontMetrics().horizontalAdvance(tip) + 36
+                badge = QRect((self.width()-width)//2, 48, width, 36)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor('#bf2341'))
+                p.drawRoundedRect(badge, 10, 10)
+                p.setPen(Qt.white)
+                p.drawText(badge, Qt.AlignCenter, tip)
 
     def state(self):
         return self.base, self.marks

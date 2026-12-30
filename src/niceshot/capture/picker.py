@@ -17,8 +17,9 @@ class WindowPicker(QObject):
     finished = Signal(object, str)
     target = None
 
-    def start(self, repeat=False, dialog=None):
-        if MAC and not repeat:
+    def start(self, dialog=None, *, recording=False):
+        self.recording = recording
+        if MAC and not recording:
             self.folder = TemporaryDirectory()
             self.path = Path(self.folder.name) / 'shot.png'
             self.process = QProcess(self)
@@ -61,7 +62,15 @@ class WindowPicker(QObject):
         if handle is None:
             self.finished.emit(None, '')
         else:
-            QTimer.singleShot(120, lambda: self.capture_handle(handle))
+            if self.recording:
+                try:
+                    self.target = WindowTarget(handle)
+                except Exception as exc:
+                    self.finished.emit(None, str(exc))
+                else:
+                    self.finished.emit(None, '')
+            else:
+                QTimer.singleShot(120, lambda: self.capture_handle(handle))
 
     def capture_handle(self, handle):
         try:
@@ -114,11 +123,9 @@ class WindowTarget:
                                 str(path)], check=True, timeout=5)
                 image = QImage(str(path))
         else:
-            from PIL import ImageGrab
-            from PIL.ImageQt import ImageQt
-            if self.windows_owner() != self.owner:
-                raise RuntimeError(tr('対象のウィンドウが変わりました。'))
-            image = ImageQt(ImageGrab.grab(window=self.handle)).copy()
+            # Reading a GPU-rendered window DC via BitBlt can return solid black.
+            from niceshot.video.desktop import snapshot
+            image = snapshot(self)
         if image.isNull():
             raise RuntimeError(tr('対象のウィンドウを取得できません。'))
         return image

@@ -4,13 +4,13 @@
 
 NiceShot は Windows と macOS で使えるスクリーンショットツールです。撮った画像はそのままチャットや資料に貼り付けられます。手順を説明したいときは、履歴を開いて矢印や番号を加え、もう一度コピーできます。
 
-[**1.0.2 のソースを入手 / Download source**](https://github.com/microom/NiceShot-OSS/releases/tag/v1.0.2) · [変更履歴 / Changes](CHANGELOG.md) · [以前のバージョン / All releases](https://github.com/microom/NiceShot-OSS/releases)
+[**1.2.0 のソースを入手 / Download source**](https://github.com/microom/NiceShot-OSS/releases/tag/v1.2.0) · [変更履歴 / Changes](CHANGELOG.md) · [以前のバージョン / All releases](https://github.com/microom/NiceShot-OSS/releases)
 
 Capture a screen, window or region, then paste it directly into a chat or document. Open history to add arrows, numbered steps or text. On Windows, press **Ctrl + Alt + 4** to capture a region and **Ctrl + Alt + 5** to open history.
 
 [ライセンスと対応ソース](docs/store/ja.md) · [License and source](docs/store/en.md) · [プライバシー](docs/privacy/ja.md) · [Privacy](docs/privacy/en.md)
 
-[最初の1枚](#最初の1枚) · [ショートカット](#ショートカット) · [連続撮影](#連続撮影) · [ソースからビルドする](#ソースからビルドする) · [ライセンス](#ライセンス)
+[最初の1枚](#最初の1枚) · [ショートカット](#ショートカット) · [履歴の管理](#履歴の管理) · [ソースからビルドする](#ソースからビルドする) · [ライセンス](#ライセンス)
 
 ## 最初の1枚
 
@@ -64,19 +64,13 @@ Windows では「設定 → ショートカット」で Print Screen を範囲�
 
 画像全体は、注釈の選択を解除して **Ctrl + C**（Mac は **⌘ + C**）でコピー、**Ctrl + S**（Mac は **⌘ + S**）で保存できます。
 
-## 連続撮影
+## 画像比較
 
-操作手順を何枚かに分けて残したいときに使えます。
+履歴の静止画を2枚選び、横に並べたり、境界線を動かして重ねた画像を比較したりできます。2枚を同時に拡大・移動でき、横並びの表示範囲は1枚の画像として履歴に追加できます。
 
-1. 編集画面で「範囲指定」「画面全体」「ウィンドウ選択」のいずれかを選び、「連続撮影」をオンにします。
-2. 自動撮影なら間隔と枚数を選びます。初期の間隔は1秒です。自分のペースで撮る場合は「手動」を選びます。
-3. 「新規撮影」を押します。手動では「次の1枚」で撮影を進めます。指定枚数に達するか「停止」を押すと、最新の画像が編集画面に開きます。
+## 履歴の管理
 
-「全て保存」で、**連続撮影前の画像を含む履歴全体**を連番で保存できます。履歴が2枚以上あれば、右の ▼ からアニメGIFにも書き出せます。
-
-履歴内で画像をドラッグすると並べ替えられます。連番保存とGIFは下から上へ番号順（#01、#02…）に出力されます。「撮影順に戻す」で元の順序に戻せます。
-
-履歴は初期設定で10枚、最大50枚です。上限を超えると古い画像から消えます。編集画面を閉じても常駐しますが、NiceShot を終了すると履歴は消えるので、残したい画像は先に保存してください。
+画像は各行のゴミ箱で削除し、右クリックで複製できます。ドラッグで並べ替え、連番画像やアニメーション GIF として保存できます。履歴は終了時に消えるため、残したい画像は先に保存してください。
 
 ## ソースからビルドする
 
